@@ -9,11 +9,11 @@ interface HealthLog {
   time: string;
 }
 
-const INITIAL_LOGS: HealthLog[] = [
-  { id: 'log-1', icon: 'ri-refresh-line', color: 'text-sky-400', title: 'Restarted Stalled Agent', desc: "Finance Agent 'Ledger-1' stopped responding. Automatically restarted and state restored from last checkpoint.", time: '2 mins ago' },
-  { id: 'log-2', icon: 'ri-database-2-line', color: 'text-emerald-400', title: 'Database Compaction', desc: 'IndexedDB fragmentation reached 15%. Automated compaction routine executed successfully.', time: '1 hour ago' },
-  { id: 'log-3', icon: 'ri-route-line', color: 'text-indigo-400', title: 'API Route Optimization', desc: 'Detected high latency on primary LLM endpoint. Automatically routed non-critical tasks to local WebGPU model.', time: '3 hours ago' }
-];
+// HONEST LOGS — 2026-12-07: this panel used to ship with three fabricated
+// incident entries ("Restarted Stalled Agent", "Database Compaction", ...)
+// for events that never happened. It starts empty now; only events the OS
+// actually performs, the diagnostics scan, or notes the user adds appear.
+const INITIAL_LOGS: HealthLog[] = [];
 
 const SystemHealthPanel: React.FC = () => {
   const [cpuUsage, setCpuUsage] = useState(42);
@@ -66,18 +66,27 @@ const SystemHealthPanel: React.FC = () => {
     return () => clearInterval(interval);
   }, [priorityScale]);
 
+  // HONEST DIAGNOSTICS — 2026-12-07: this used to play canned "OK" messages
+  // and inject a fabricated "Deep Audit" log for checks that never ran.
+  // It now performs the two checks a browser page can actually do and
+  // reports their real outcomes. Nothing else is claimed.
   const handleRunDiagnostics = () => {
     if (isScanning) return;
     setIsScanning(true);
     setScanProgress(0);
-    setScanStatus('Initializing system diagnosis scan...');
-    
+    setScanStatus('Checking WebGPU support...');
+    const webGpuOk = typeof navigator !== 'undefined' && !!(navigator as any).gpu;
+    let storageOk = false;
+    try {
+      localStorage.setItem('__nvk_diag_probe', '1');
+      localStorage.removeItem('__nvk_diag_probe');
+      storageOk = true;
+    } catch {
+      storageOk = false;
+    }
     const steps = [
-      { p: 15, msg: 'Calibrating local memory heaps... OK' },
-      { p: 40, msg: 'Inspecting permissions on storage node /uploads... OK' },
-      { p: 70, msg: 'Polling WebGPU browser context... OK' },
-      { p: 90, msg: 'Auditing secure SSL mail gateways... OK' },
-      { p: 100, msg: 'Runway solvers completely optimized. System is fully operational!' },
+      { p: 50, msg: `WebGPU support: ${webGpuOk ? 'available' : 'not available in this browser'}` },
+      { p: 100, msg: `Local storage: ${storageOk ? 'working' : 'unavailable'}` },
     ];
 
     steps.forEach((step, idx) => {
@@ -86,15 +95,15 @@ const SystemHealthPanel: React.FC = () => {
         setScanStatus(step.msg);
         if (step.p === 100) {
           setIsScanning(false);
-          triggerAlert('Full dynamic diagnosis scan complete. Status: IMMACULATE.');
-          
-          // Inject audit success log
+          triggerAlert(`Diagnostics complete — WebGPU ${webGpuOk ? 'available' : 'unavailable'}, storage ${storageOk ? 'ok' : 'failed'}.`);
+
+          // Log only what was actually checked.
           const newAuditLog: HealthLog = {
             id: `log-${Date.now()}`,
             icon: 'ri-checkbox-circle-line',
             color: 'text-cyan-400',
-            title: 'Diagnostic Deep Audit',
-            desc: 'A voluntary multi-pass diagnostic system audit completed. Memory arrays, WebGPU channels, and port bindings verified.',
+            title: 'Diagnostics run',
+            desc: `Checked WebGPU support (${webGpuOk ? 'available' : 'unavailable'}) and local storage (${storageOk ? 'working' : 'unavailable'}).`,
             time: 'Just Now'
           };
           setLogs([newAuditLog, ...logs]);
@@ -166,7 +175,7 @@ const SystemHealthPanel: React.FC = () => {
 
       <div className="flex-grow overflow-y-auto z-10 pr-0.5 custom-scrollbar flex flex-col gap-4">
         
-        {/* Dynamic Swarm Progress indicators */}
+        {/* Diagnostic scan progress */}
         {isScanning && (
           <div className="bg-slate-900 border border-cyan-500/20 p-2.5 rounded-lg space-y-1.5 animate-pulse">
             <div className="flex justify-between items-baseline text-[8px] font-bold text-cyan-400">
@@ -179,7 +188,11 @@ const SystemHealthPanel: React.FC = () => {
           </div>
         )}
 
-        {/* Real-time Metrics Panels Grid */}
+        {/* Demo metrics — simulated values, NOT live measurements (2026-12-07).
+            The numbers below are Math.random() jitter around fixed bases; no
+            browser API reports real CPU load here. Labelled honestly until
+            real measurements (performance.memory, WebGPU status) replace them. */}
+        <p className="text-[10px] text-slate-500 uppercase tracking-wider">Demo values — simulated, not live system measurements</p>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 select-all">
           <div className="bg-slate-900/30 p-3 rounded-lg border border-white/5 flex flex-col relative overflow-hidden">
             <span className="text-[10px] text-slate-500 uppercase font-bold mb-1">LOGIC ENGINE LOAD</span>
@@ -217,8 +230,8 @@ const SystemHealthPanel: React.FC = () => {
         {/* Priority slider customization controller */}
         <div className="p-3 bg-slate-900/40 rounded-lg border border-white/5 flex items-center justify-between text-xs gap-4">
           <div className="flex-grow flex flex-col gap-0.5">
-            <span className="text-[10px] text-slate-500 uppercase font-bold">Lattice Core Priority Scale:</span>
-            <p className="text-[10.5px] text-slate-400">Increase slider value to allocate more logic processing resources. Adjusts latencies.</p>
+            <span className="text-[10px] text-slate-500 uppercase font-bold">Demo priority scale:</span>
+            <p className="text-[10.5px] text-slate-400">Changes the simulated demo values above. It does not allocate real resources.</p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <input 
@@ -336,14 +349,14 @@ const SystemHealthPanel: React.FC = () => {
 
             <div className="bg-slate-950 border border-slate-900 p-2.5 rounded-lg select-all text-xs">
               <div className="flex justify-between items-center mb-1.5">
-                <span className="text-slate-200 font-bold text-xs">MODEL ACCURACY SEAT</span>
-                <span className="text-emerald-400 font-mono font-bold">NOMINAL (98.8%)</span>
+                <span className="text-slate-200 font-bold text-xs">LOCAL MODEL STATUS</span>
+                <span className="text-slate-400 font-mono font-bold">NO MODEL LOADED</span>
               </div>
               <div className="w-full bg-slate-905 h-1 rounded-full overflow-hidden mb-1.5">
-                <div className="bg-emerald-500 h-full w-[98.8%]" />
+                <div className="bg-slate-600 h-full w-[0%]" />
               </div>
               <p className="text-[10.5px] text-slate-500 leading-normal">
-                Lattice OS self-healing loops running smoothly. Model drift detected is below critical ratio thresholds. Next fine-tuning scheduled in 45 days.
+                No local model is loaded, so there is no accuracy, drift, or fine-tuning to report. Load a model from NVK Logic Core (WebLLM) to measure it.
               </p>
             </div>
           </div>
@@ -354,8 +367,8 @@ const SystemHealthPanel: React.FC = () => {
 
       {/* Diagnostics footer bar */}
       <div className="p-1 px-1.5 border-t border-slate-950 bg-slate-900 text-[10px] text-slate-600 flex justify-between uppercase select-none mt-2 shrink-0">
-        <span>SECURITY_CHANNEL: TRUSTED</span>
-        <span>SELF_HEAL_DAEMON: ONLINE</span>
+        <span>LOCAL SESSION</span>
+        <span>NO TELEMETRY SENT</span>
       </div>
     </div>
   );

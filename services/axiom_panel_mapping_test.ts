@@ -27,7 +27,7 @@ const EXPECTED: Record<string, string> = {
   Network: 'EmergentLogicWeb',
   Security: 'TraitGatePanel',
   'Data Streams': 'CosmicResonanceDashboardPanel',
-  Archive: 'DriftArchivePanel',
+  Archive: 'GlyphAtlasGrid',
   Analytics: 'EntropyDiagnosticsPanel',
   Status: 'SystemHealthPanel',
 };

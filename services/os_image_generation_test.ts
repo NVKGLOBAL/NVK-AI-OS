@@ -230,12 +230,13 @@ async function runTests() {
   }
 
   // 8. Panels: the dead hook is gone (static pin).
+  // NOTE 2026-12-07: DriftArchivePanel was deleted outright (dead panel),
+  // so it no longer appears here — the two live image panels remain.
   const root = join(import.meta.dirname, '..');
   const read = (rel: string) => readFileSync(join(root, rel), 'utf8');
   for (const [file, hook] of [
     ['components/panels/DreambloomGenesisPanel.tsx', 'useImageGeneration'],
-    ['components/panels/CodexAvatarGeneratorPanel.tsx', 'useImageGeneration'],
-    ['components/panels/DriftArchivePanel.tsx', 'useLocalLLM']
+    ['components/panels/CodexAvatarGeneratorPanel.tsx', 'useImageGeneration']
   ] as const) {
     const src = read(file);
     check(

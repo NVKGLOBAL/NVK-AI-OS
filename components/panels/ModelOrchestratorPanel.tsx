@@ -3,8 +3,6 @@ import { motion } from 'motion/react';
 import * as webllm from '@mlc-ai/web-llm';
 import { useLocalLLM, formatBytes } from '../../context/LocalLLMContext';
 import { useSystemState } from '../../context/SystemContext';
-import { LLMCore } from '../../src/llm-core/llm-core';
-import { detectCapabilities, DECISION } from '../../lib/deviceCapability';
 
 const ANGELIC_FEATURES = [
   { category: 'Core System Architecture', items: ['Modular Microservices', 'Multi-Agent Orchestration', 'State Persistence', 'Event-Driven Architecture', 'API Gateway', 'Version Control', 'High Availability & Failover', 'Resource Management'] },
@@ -22,123 +20,9 @@ const ANGELIC_FEATURES = [
 ];
 
 const ModelOrchestratorPanel: React.FC = () => {
-  // Fix E1 (2026-12-05): default to 'providers' so the first view is not a
-  // failure state on devices that cannot run the local core.
-  const [activeTab, setActiveTab] = useState<'providers' | 'local' | 'angelic' | 'megalith'>('providers');
+  const [activeTab, setActiveTab] = useState<'providers' | 'local' | 'angelic'>('providers');
   const [availableLocalModels, setAvailableLocalModels] = useState<string[]>([]);
   
-  // Megalith LLMCore WebGPU Playground States
-  const coreRef = useRef<LLMCore | null>(null);
-  const [megalithStatus, setMegalithStatus] = useState<string>('Uninitialized');
-  const [megalithLoaded, setMegalithLoaded] = useState<boolean>(false);
-  const [megalithGenerating, setMegalithGenerating] = useState<boolean>(false);
-  const [megalithPrompt, setMegalithPrompt] = useState<string>('We are the engineers of the sovereign cyber-matrix, reweaving chaos into pure resonance.');
-  const [megalithResponse, setMegalithResponse] = useState<string>('');
-  const [megalithTemp, setMegalithTemp] = useState<number>(0.7);
-  const [megalithTopK, setMegalithTopK] = useState<number>(40);
-  const [megalithTopP, setMegalithTopP] = useState<number>(0.9);
-  const [megalithMaxTokens, setMegalithMaxTokens] = useState<number>(100);
-  const [tokensPerSec, setTokensPerSec] = useState<number>(0);
-  const [timeTakenMs, setTimeTakenMs] = useState<number>(0);
-  const [hasWebGpu, setHasWebGpu] = useState<boolean>(true);
-  const [validationError, setValidationError] = useState<string | null>(null);
-  const [copied, setCopied] = useState<boolean>(false);
-  const outputContainerRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!navigator.gpu) {
-      setHasWebGpu(false);
-      setMegalithStatus('WebGPU Unsupported (Use Chrome/Edge)');
-    }
-  }, []);
-
-  // Auto-scroll effect for streaming response
-  useEffect(() => {
-    if (outputContainerRef.current) {
-      outputContainerRef.current.scrollTop = outputContainerRef.current.scrollHeight;
-    }
-  }, [megalithResponse]);
-
-  const initMegalith = async () => {
-    // Fix E1 (2026-12-05): run the media-engine capability decision FIRST.
-    // On hardware that cannot run a local model, say so honestly and do NOT
-    // attempt a model load — no doomed fetch, no failure state as first view.
-    // Light-ai / full-ai hardware proceeds to the load attempt as before;
-    // a missing model still reports honestly from core.init().
-    setMegalithStatus('Checking device capability...');
-    const profile = await detectCapabilities();
-    if (profile.decision === DECISION.PROCEDURAL_ONLY) {
-      const firstReason = profile.decisionReasons[0] || 'insufficient capability';
-      setMegalithStatus(`Local AI unavailable on this device — ${firstReason}. Procedural engines only.`);
-      return;
-    }
-    setMegalithStatus('Awakening WebGPU context adapter...');
-    try {
-      if (!coreRef.current) {
-        coreRef.current = new LLMCore();
-      }
-      setMegalithStatus('Compiling custom WGSL shader pipelines...');
-      const success = await coreRef.current.init('/assets/model.bin', '/assets/tokenizer.json');
-      if (success) {
-        setMegalithStatus('Loaded & Ready on GPU (Zero Network Fetch)');
-        setMegalithLoaded(true);
-      } else {
-        setMegalithStatus(`Failed: ${coreRef.current.errorMsg || 'GPU core rejected adapter'}`);
-      }
-    } catch (e: any) {
-      setMegalithStatus(`Failed: ${e.message || String(e)}`);
-    }
-  };
-
-  const generateMegalith = async () => {
-    if (!coreRef.current || !megalithLoaded) return;
-    
-    // Input Validation
-    const trimmedPrompt = megalithPrompt.trim();
-    if (!trimmedPrompt) {
-      setValidationError("Prompt cannot be empty. Please compose a prompt context sequence.");
-      return;
-    }
-
-    setValidationError(null);
-    setMegalithGenerating(true);
-    setMegalithResponse('');
-    setTokensPerSec(0);
-    setTimeTakenMs(0);
-
-    const startTime = performance.now();
-    let tokenCount = 0;
-
-    try {
-      const result = await coreRef.current.generate(megalithPrompt, {
-        temperature: megalithTemp,
-        topK: megalithTopK,
-        topP: megalithTopP,
-        maxNewTokens: megalithMaxTokens,
-        onToken: (tok) => {
-          tokenCount++;
-          setMegalithResponse(prev => prev + tok);
-          
-          const elapsed = (performance.now() - startTime) / 1000;
-          if (elapsed > 0) {
-            setTokensPerSec(parseFloat((tokenCount / elapsed).toFixed(1)));
-          }
-        }
-      });
-
-      const elapsedMs = performance.now() - startTime;
-      setTimeTakenMs(Math.round(elapsedMs));
-      if (tokenCount > 0) {
-        setTokensPerSec(parseFloat((tokenCount / (elapsedMs / 1000)).toFixed(1)));
-      }
-    } catch (err: any) {
-      console.error(err);
-      setMegalithResponse(prev => prev + `\n\n[GPU execution error: browser frame context boundary was reached]`);
-    } finally {
-      setMegalithGenerating(false);
-    }
-  };
-
   const { 
     isModelLoaded, loadProgress, loadStatus, loadModel, 
     selectedModel, setSelectedModel,
@@ -341,13 +225,6 @@ const ModelOrchestratorPanel: React.FC = () => {
         </h2>
         <div className="flex gap-2 flex-wrap md:flex-nowrap">
           <button 
-            onClick={() => setActiveTab('megalith')}
-            className={`px-4 py-2 rounded text-sm font-mono transition-colors border border-cyan-500/30 flex items-center gap-1.5 ${activeTab === 'megalith' ? 'bg-cyan-600 text-slate-950 font-bold' : 'bg-slate-800 hover:bg-slate-700 text-cyan-300'}`}
-          >
-            <i className="ri-cpu-fill"></i>
-            Megalith LLMCore (WebGPU)
-          </button>
-          <button 
             onClick={() => setActiveTab('providers')}
             className={`px-4 py-2 rounded text-sm font-mono transition-colors ${activeTab === 'providers' ? 'bg-indigo-600 text-white' : 'bg-slate-800 hover:bg-slate-700 text-slate-300'}`}
           >
@@ -363,305 +240,12 @@ const ModelOrchestratorPanel: React.FC = () => {
             onClick={() => setActiveTab('angelic')}
             className={`px-4 py-2 rounded text-sm font-mono transition-colors ${activeTab === 'angelic' ? 'bg-emerald-600 text-white' : 'bg-slate-800 hover:bg-slate-700 text-slate-300'}`}
           >
-            Angelic OS Features
+            Angelic Roadmap
           </button>
         </div>
       </div>
 
       <div className="flex-grow overflow-y-auto z-10 pr-2 custom-scrollbar">
-        {activeTab === 'megalith' && (
-          <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-6">
-            <div className="bg-slate-900/50 p-5 rounded-lg border border-cyan-500/20 relative overflow-hidden">
-              <div className="absolute top-0 right-0 w-64 h-64 bg-cyan-500/5 rounded-full blur-3xl pointer-events-none" />
-              
-              <div className="flex flex-col md:flex-row md:items-center justify-between mb-6 pb-4 border-b border-slate-800 gap-4">
-                <div>
-                  <h3 className="text-xl font-medium text-white flex items-center gap-2">
-                    <i className="ri-cpu-line text-cyan-400"></i>
-                    Sovereign Megalith Local LLMCore (50M Parameters)
-                  </h3>
-                  <p className="text-xs text-slate-400 mt-1">
-                    Bypasses all remote backend layers and runs 100% on the local thread via WebGPU shaders utilizing zero external URL fetches.
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className={`px-2 py-1 text-[10px] font-mono rounded border uppercase ${
-                    hasWebGpu ? 'bg-cyan-950/40 text-cyan-400 border-cyan-800/50' : 'bg-red-950/40 text-red-450 border-red-800/50'
-                  }`}>
-                    {hasWebGpu ? 'WebGPU Context Active' : 'WebGPU Fail/Missing'}
-                  </span>
-                </div>
-              </div>
-
-              {/* Mobile and Iframe Helpful Guard Advices */}
-              {(isMobile || (typeof window !== 'undefined' && window.self !== window.top)) && (
-                <div className="mb-5 p-4 bg-amber-950/20 border border-amber-500/20 rounded-lg text-xs space-y-3 text-amber-200">
-                  <div className="flex items-center gap-2 font-bold uppercase tracking-wider text-amber-400 font-mono">
-                    <i className="ri-error-warning-line text-sm"></i> Mobile WebGPU Guidelines
-                  </div>
-                  {typeof window !== 'undefined' && window.self !== window.top && (
-                    <p className="leading-relaxed">
-                      ⚠️ <strong className="text-amber-100">Iframe Context Restriction:</strong> Security policies strictly block GPU access within isolated iframes. To run this local model on your phone, click <strong className="text-amber-300">Open App in New Tab</strong> at the top-right of your screen first!
-                    </p>
-                  )}
-                  {isMobile && (
-                    <p className="leading-relaxed">
-                      📱 <strong className="text-amber-100">System Resources:</strong> Megalith executes completely locally using standard raw GPU shaders. While lightweight (50M params), mobile browsers still enforce extremely tight memory budgets making allocation prone to silent failures.
-                    </p>
-                  )}
-                  <div className="pt-2 border-t border-amber-500/10 flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[10px] text-amber-400 italic">Getting stuck? You can run instantly on cloud instead:</span>
-                    <button 
-                      onClick={handleFallBackToCloud}
-                      className="px-3 py-1 bg-gradient-to-r from-amber-600 to-orange-650 hover:from-amber-500 hover:to-orange-550 text-white rounded text-[10px] font-mono font-bold uppercase tracking-wider transition-colors shadow-md animate-pulse"
-                    >
-                      Instant Cloud Mode Fallback
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Status Indicator Bar */}
-              <div className="bg-slate-950 p-4 rounded border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div className="flex items-center gap-3">
-                  <div className={`w-3 h-3 rounded-full animate-pulse ${
-                    megalithStatus.toLowerCase().includes('ready') ? 'bg-emerald-400' :
-                    megalithStatus.toLowerCase().includes('fail') ? 'bg-rose-500' : 'bg-amber-400'
-                  }`} />
-                  <div>
-                    <span className="text-[10px] text-slate-500 font-mono uppercase tracking-wider block">Local Shading Pipeline Engine</span>
-                    <span className={`text-xs font-mono font-bold ${
-                      megalithStatus.toLowerCase().includes('ready') ? 'text-emerald-400' : 'text-cyan-300'
-                    }`}>{megalithStatus}</span>
-                  </div>
-                </div>
-
-                {!megalithLoaded ? (
-                  <button 
-                    disabled={!hasWebGpu || megalithStatus.toLowerCase().includes('compil') || megalithStatus.toLowerCase().includes('awaken')}
-                    onClick={initMegalith}
-                    className="px-4 py-2 bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-white rounded text-xs font-mono font-bold transition-[color,background-color,border-color,text-decoration-color,fill,stroke,opacity] disabled:opacity-50"
-                  >
-                    {megalithStatus.toLowerCase().includes('awaken') ? 'Awakening Core...' : 'INITIALIZE GPU LLMCORE'}
-                  </button>
-                ) : (
-                  <div className="flex items-center gap-2 text-xs text-emerald-400 font-mono bg-emerald-990/20 px-2.5 py-1 rounded border border-emerald-900/40">
-                    <i className="ri-shield-flash-line"></i> WebGPU Shader Pipelines Active
-                  </div>
-                )}
-              </div>
-
-              {/* Hyperparam Tuners Grid on Left & Prompters on Right */}
-              <div className="mt-6 grid grid-cols-1 md:grid-cols-3 gap-6">
-                <div className="bg-slate-950 p-5 rounded border border-slate-800/80 space-y-4">
-                  <h4 className="text-xs font-mono text-cyan-400 uppercase tracking-widest border-b border-slate-850 pb-2">Hyperparameter tuners</h4>
-                  
-                  <div>
-                    <div className="flex justify-between text-xs mb-1 font-mono">
-                      <span className="text-slate-400">Temperature</span>
-                      <span className="text-cyan-300">{megalithTemp.toFixed(1)}</span>
-                    </div>
-                    <input 
-                      type="range" min="0.1" max="1.5" step="0.1" 
-                      value={megalithTemp} onChange={e => setMegalithTemp(parseFloat(e.target.value))}
-                      className="w-full accent-cyan-500 bg-slate-800 h-1 rounded-lg appearance-none cursor-pointer"
-                    />
-                    <span className="text-[9px] text-slate-500 block mt-1">Controls predictability of next-token logits.</span>
-                  </div>
-
-                  <div>
-                    <div className="flex justify-between text-xs mb-1 font-mono">
-                      <span className="text-slate-400">Top-p (Nucleus)</span>
-                      <span className="text-cyan-300">{megalithTopP.toFixed(2)}</span>
-                    </div>
-                    <input 
-                      type="range" min="0.1" max="1.0" step="0.05" 
-                      value={megalithTopP} onChange={e => setMegalithTopP(parseFloat(e.target.value))}
-                      className="w-full accent-cyan-500 bg-slate-800 h-1 rounded-lg appearance-none cursor-pointer"
-                    />
-                    <span className="text-[9px] text-slate-500 block mt-1">Filters candidate tokens by cumulative probability.</span>
-                  </div>
-
-                  <div>
-                    <div className="flex justify-between text-xs mb-1 font-mono">
-                      <span className="text-slate-400">Top-K Selection</span>
-                      <span className="text-cyan-300">{megalithTopK}</span>
-                    </div>
-                    <input 
-                      type="range" min="1" max="100" step="1" 
-                      value={megalithTopK} onChange={e => setMegalithTopK(parseInt(e.target.value))}
-                      className="w-full accent-cyan-500 bg-slate-800 h-1 rounded-lg appearance-none cursor-pointer"
-                    />
-                    <span className="text-[9px] text-slate-500 block mt-1">Restricts vocab logits to top specified candidates.</span>
-                  </div>
-
-                  <div>
-                    <div className="flex justify-between text-xs mb-1 font-mono">
-                      <span className="text-slate-400">Max Generated Length</span>
-                      <span className="text-cyan-300">{megalithMaxTokens} tok</span>
-                    </div>
-                    <input 
-                      type="range" min="10" max="256" step="10" 
-                      value={megalithMaxTokens} onChange={e => setMegalithMaxTokens(parseInt(e.target.value))}
-                      className="w-full accent-cyan-500 bg-slate-800 h-1 rounded-lg appearance-none cursor-pointer"
-                    />
-                    <span className="text-[9px] text-slate-500 block mt-1">Limits autoregressive sequence loops.</span>
-                  </div>
-                </div>
-
-                <div className="md:col-span-2 flex flex-col space-y-5">
-                  <div className="flex-grow flex flex-col space-y-1.5">
-                    <div className="flex justify-between items-center">
-                      <label className="text-xs font-mono text-slate-400 uppercase tracking-widest">Sovereign Prompt Input</label>
-                      <div className="flex items-center gap-3">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMegalithPrompt('');
-                            setValidationError(null);
-                          }}
-                          disabled={megalithGenerating}
-                          className="text-[10px] font-mono text-slate-500 hover:text-rose-450 transition-colors disabled:opacity-30"
-                          title="Clear current input"
-                        >
-                          [CLEAR]
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMegalithPrompt('We are the engineers of the sovereign cyber-matrix, reweaving chaos into pure resonance.');
-                            setValidationError(null);
-                          }}
-                          disabled={megalithGenerating}
-                          className="text-[10px] font-mono text-slate-500 hover:text-cyan-450 transition-colors disabled:opacity-30"
-                          title="Reset to default prompt"
-                        >
-                          [RESET]
-                        </button>
-                        <span className={`text-[10px] font-mono ${megalithPrompt.length > 4000 ? 'text-amber-500 font-bold animate-pulse' : 'text-slate-500'}`}>
-                          {megalithPrompt.length} chars
-                        </span>
-                      </div>
-                    </div>
-                    <textarea 
-                      disabled={!megalithLoaded || megalithGenerating}
-                      value={megalithPrompt}
-                      onChange={e => {
-                        setMegalithPrompt(e.target.value);
-                        if (e.target.value.trim()) {
-                          setValidationError(null);
-                        }
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-                          e.preventDefault();
-                          if (megalithLoaded && !megalithGenerating && megalithPrompt.trim()) {
-                            generateMegalith();
-                          }
-                        }
-                      }}
-                      placeholder={megalithLoaded ? "Compose your prompt context sequence... (Ctrl + Enter to execute)" : "Commence 'Initialize GPU LLMCORE' on left to load vocabulary inputs..."}
-                      className={`w-full h-28 bg-slate-950 border ${validationError ? 'border-rose-500/80 focus:border-rose-500 focus:ring-rose-500/20' : 'border-slate-800 focus:border-cyan-500 focus:ring-cyan-500/20'} rounded p-3 text-xs text-cyan-300 font-mono focus:outline-none focus:ring-1 disabled:opacity-50 resize-none custom-scrollbar`}
-                    />
-                    {validationError && (
-                      <span className="text-[10px] text-rose-400 font-mono flex items-center gap-1 animate-pulse">
-                        <i className="ri-error-warning-line"></i> {validationError}
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-4 flex-wrap">
-                    <button
-                      disabled={!megalithLoaded || megalithGenerating || !megalithPrompt.trim()}
-                      onClick={generateMegalith}
-                      className="px-5 py-2.5 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold font-mono rounded text-xs flex items-center justify-center gap-2 transition-[color,background-color,border-color,text-decoration-color,fill,stroke,opacity,box-shadow] disabled:opacity-50 shadow-[0_0_15px_rgba(6,182,212,0.15)] disabled:shadow-none"
-                    >
-                      {megalithGenerating ? (
-                        <>
-                          <i className="ri-loader-4-line animate-spin"></i>
-                          REWEAVING SHADERS...
-                        </>
-                      ) : (
-                        <>
-                          <i className="ri-play-fill text-sm"></i>
-                          RUN LOCAL INFERENCE
-                        </>
-                      )}
-                    </button>
-
-                    {(tokensPerSec > 0 || timeTakenMs > 0) && (
-                      <div className="flex gap-4 text-xs font-mono bg-slate-950 border border-slate-800 px-3 py-2 rounded">
-                        <div>
-                          <span className="text-slate-500 uppercase">Speed:</span>{' '}
-                          <span className="text-cyan-400 font-bold">{tokensPerSec} tok/s</span>
-                        </div>
-                        <div>
-                          <span className="text-slate-500 uppercase">GPU Time:</span>{' '}
-                          <span className="text-purple-400 font-bold">{timeTakenMs} ms</span>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* Console Output Block */}
-              <div className="mt-6 flex flex-col space-y-1">
-                <div className="flex justify-between items-center bg-slate-950 border border-slate-800 px-4 py-2 rounded-t font-mono text-[9px] text-slate-500 uppercase tracking-widest">
-                  <span className="flex items-center gap-1.5 text-cyan-400/80">
-                    <i className="ri-terminal-window-line"></i>
-                    Off-Grid Logits Output window
-                  </span>
-                  <div className="flex items-center gap-3">
-                    {megalithResponse && (
-                      <>
-                        <button
-                          onClick={async () => {
-                            try {
-                              await navigator.clipboard.writeText(megalithResponse);
-                              setCopied(true);
-                              setTimeout(() => setCopied(false), 2000);
-                            } catch (err) {
-                              console.warn('Clipboard write failed', err);
-                            }
-                          }}
-                          className="hover:text-cyan-400 transition-colors uppercase cursor-pointer"
-                        >
-                          {copied ? '✓ COPIED' : '[COPY]'}
-                        </button>
-                        <button
-                          onClick={() => setMegalithResponse('')}
-                          className="hover:text-rose-400 transition-colors uppercase cursor-pointer"
-                        >
-                          [CLEAR]
-                        </button>
-                      </>
-                    )}
-                    <span>100% Client Sovereign</span>
-                  </div>
-                </div>
-                <div 
-                  ref={outputContainerRef}
-                  className="bg-slate-950 border-x border-b border-slate-800 rounded-b p-4 min-h-[140px] max-h-[250px] overflow-y-auto font-mono text-xs leading-relaxed text-cyan-100/90 custom-scrollbar relative scroll-smooth"
-                >
-                  {megalithResponse ? (
-                    <div className="whitespace-pre-wrap select-text">
-                      {megalithResponse}
-                      {megalithGenerating && (
-                        <span className="inline-block w-1.5 h-3.5 ml-1 bg-cyan-400 animate-pulse" />
-                      )}
-                    </div>
-                  ) : (
-                    <div className="text-slate-600 italic">
-                      [Offline core outputs will stream here. Hit the inference button above.]
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          </motion.div>
-        )}
-
         {activeTab === 'providers' && (
           <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-6">
             <div className="bg-slate-900/50 p-5 rounded-lg border border-slate-700">
@@ -759,43 +343,10 @@ const ModelOrchestratorPanel: React.FC = () => {
                         <p className="text-xs text-slate-400">
                           {apiKeys[selectedProvider] 
                             ? `Authentic cloud pipeline live for ${selectedProvider}.`
-                            : `Secure OAuth signature missing for ${selectedProvider}. Connect to initiate model gateway.`}
+                            : `No API key saved for ${selectedProvider}. Paste your key in Manual Key Override below.`}
                         </p>
                       </div>
 
-                      <div className="flex gap-2">
-                        <button 
-                          onClick={() => {
-                            // Trigger dynamic path-popup
-                            const width = 500;
-                            const height = 650;
-                            const left = window.screen.width / 2 - width / 2;
-                            const top = window.screen.height / 2 - height / 2;
-                            const popup = window.open(
-                              `/auth-gateway?provider=${selectedProvider}`,
-                              `Connect ${selectedProvider}`,
-                              `width=${width},height=${height},top=${top},left=${left},resizable=yes,scrollbars=yes`
-                            );
-                            if (!popup) {
-                              alert("OAuth pop-up blocked. Please authorise popups in your browser settings.");
-                            }
-                          }}
-                          className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded text-xs font-mono font-semibold uppercase tracking-wider transition-colors flex items-center gap-1.5"
-                        >
-                          <i className="ri-shield-user-line"></i> Connect via Secure OAuth
-                        </button>
-                        {apiKeys[selectedProvider] && (
-                          <button 
-                            onClick={() => {
-                              setApiKeys(prev => ({ ...prev, [selectedProvider]: '' }));
-                              alert(`${selectedProvider} decoupled from workspace.`);
-                            }}
-                            className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-rose-400 hover:text-rose-300 rounded text-xs font-mono transition-colors"
-                          >
-                            Disconnect
-                          </button>
-                        )}
-                      </div>
                     </div>
                   )}
 
@@ -1069,10 +620,10 @@ const ModelOrchestratorPanel: React.FC = () => {
             <div className="bg-slate-900/50 p-5 rounded-lg border border-emerald-500/30">
               <div className="flex items-center gap-3 mb-2">
                 <i className="ri-shield-star-line text-2xl text-emerald-400"></i>
-                <h3 className="text-xl font-serif text-emerald-300">Angelic Business Operations OS</h3>
+                <h3 className="text-xl font-serif text-emerald-300">Angelic Business Operations OS — Roadmap</h3>
               </div>
               <p className="text-sm text-slate-400 mb-6">
-                System capabilities designed for efficiency, ethics, and transparency. The logic core orchestrates these functions autonomously while aligned with human values.
+                A roadmap of capabilities we are building toward. These are not shipped features — nothing listed here runs yet.
               </p>
               
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -1084,7 +635,7 @@ const ModelOrchestratorPanel: React.FC = () => {
                     <ul className="space-y-2">
                       {category.items.map((item, i) => (
                         <li key={i} className="flex items-start text-sm text-slate-300">
-                          <i className="ri-checkbox-circle-line text-emerald-600 mr-2 mt-0.5"></i>
+                          <i className="ri-arrow-right-s-line text-emerald-600 mr-2 mt-0.5"></i>
                           <span>{item}</span>
                         </li>
                       ))}

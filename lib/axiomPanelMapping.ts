@@ -19,7 +19,7 @@ export const AXIOM_PANEL_MAP: Record<string, string> = {
   Network: 'EmergentLogicWeb', // Interconnectivity — the live web of glyphs/axioms
   Security: 'TraitGatePanel', // Boundary logic / trait shielding — trait gates
   'Data Streams': 'CosmicResonanceDashboardPanel', // Live signal/stream monitoring
-  Archive: 'DriftArchivePanel', // Lore shard / drift archive
+  Archive: 'GlyphAtlasGrid', // Lore shard / archival grid of glyphs (DriftArchivePanel deleted 2026-12-06: it called usecloud_ai, which does not exist)
   Analytics: 'EntropyDiagnosticsPanel', // Drift + entropy analytics
   Status: 'SystemHealthPanel', // System health / resonance status
 };

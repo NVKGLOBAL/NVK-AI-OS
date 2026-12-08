@@ -33,29 +33,22 @@ import type { PanelDefinition } from '../../types';
 export type OsPanelStatus = 'live' | 'dead';
 
 /**
- * Catalog entries that cannot open. Four throw on render (they call
- * hooks that do not exist anywhere in the tree); three are blocked by
- * availability (no backing capability connected). Audit §10.3(c).
+ * Catalog entries that cannot open. Audit §10.3(c).
+ * NOTE 2026-12-06: DriftArchivePanel, DriftDifferentialOverlay,
+ * CalendarPanel, EmailPanel and MessagingPanel were deleted outright
+ * (dead panels, not just blocked), so they no longer appear here.
+ * NOTE 2026-12-05: DreambloomGenesisPanel and CodexAvatarGeneratorPanel
+ * were removed from this list — both import and use useImageGeneration,
+ * the phone check proved Dreambloom renders and runs, and the
+ * image-generation test verifies both panels wire the hook.
+ * Result: no catalog entry is currently dead. The set stays so a future
+ * dead entry has one place to be recorded honestly.
  */
 export const DEAD_PANEL_IDS: ReadonlySet<string> = new Set([
-  'DriftArchivePanel',
-  'DriftDifferentialOverlay',
-  'CalendarPanel',
-  'EmailPanel',
-  'MessagingPanel',
 ]);
 
 /** Human-readable reason per dead panel, used in refusals and badges. */
-// DreambloomGenesisPanel and CodexAvatarGeneratorPanel were removed from
-// this list 2026-12-05: both import and use useImageGeneration, the phone
-// check proved Dreambloom renders and runs, and the image-generation test
-// verifies both panels wire the hook.
 export const DEAD_PANEL_REASONS: Record<string, string> = {
-  DriftArchivePanel: 'Drift Archive is dead — it calls a hook that does not exist and throws on open.',
-  DriftDifferentialOverlay: 'Drift Differential is dead — it calls a hook that does not exist and throws on open.',
-  CalendarPanel: 'Calendar is not available: No calendar connected.',
-  EmailPanel: 'Secure Email is not available: No email provider connected.',
-  MessagingPanel: 'Comms is not available: No messaging connector connected.',
 };
 
 export function getOsPanelStatus(id: string): OsPanelStatus | null {

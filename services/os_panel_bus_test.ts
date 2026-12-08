@@ -5,10 +5,12 @@
  * the voice/text panel-control loop depends on: the bus opens/closes/
  * focuses panels through a bridge, refuses dead/unknown panels honestly
  * (boolean false + a reason in lastError), stores per-panel color/hue
- * and aura state, enumerates all 81 panels with the 5 dead ones
- * labelled, and the deterministic dispatcher resolves the same command
- * set as CODEXA's slice-2 dispatcher (open, turn <color>, mood -> aura;
- * unknown panel/color and Buga refused, never faked).
+ * and aura state, enumerates all 76 panels with 0 dead ones
+ * (the 5 dead panels were deleted 2026-12-07, so the refusal checks use
+ * the deleted DriftArchivePanel id as the honest example), and the
+ * deterministic dispatcher resolves the same command set as CODEXA's
+ * slice-2 dispatcher (open, turn <color>, mood -> aura; unknown
+ * panel/color and Buga refused, never faked).
  *
  * Run: npx tsx services/os_panel_bus_test.ts
  * (also wired into `npm test`, after the existing three — it needs no server).
@@ -59,11 +61,11 @@ check('open a live panel succeeds, calls the bridge, and reads back open',
   && getOsPanel('FlowerOfLifeEntropyExplorer')?.open === true);
 check('opening the same panel again is a no-op success',
   openOsPanel('FlowerOfLifeEntropyExplorer') === true);
-check('open a dead panel is refused honestly (false + a dead reason), bridge not called',
+check('open a deleted panel id is refused honestly (false + a reason), bridge not called',
   (() => {
     const ok = openOsPanel('DriftArchivePanel');
     return ok === false
-      && /dead/i.test(getOsPanelBusSnapshot().lastError ?? '')
+      && /not in the panel catalog/i.test(getOsPanelBusSnapshot().lastError ?? '')
       && !bridgeCalls.includes('open:DriftArchivePanel');
   })());
 check('open an unknown panel is refused honestly',
@@ -78,7 +80,7 @@ check('set panel color green stores the name and hue 120',
     const props = getOsPanel('FlowerOfLifeEntropyExplorer')?.properties ?? {};
     return okColor === true && okHue === true && props.color === 'green' && props.hue === 120;
   })());
-check('set panel color on a dead panel is refused',
+check('set panel color on a deleted panel is refused',
   setOsPanelProperty('DriftArchivePanel', 'color', 'green') === false);
 check('set seeker aura blue stores mood + hue 210 in the snapshot',
   (() => {
@@ -95,7 +97,7 @@ check('close a panel succeeds, calls the bridge, and reads back closed',
   && getOsPanel('FlowerOfLifeEntropyExplorer')?.open === false);
 check('close an already-closed panel is a no-op success (bridge always succeeds)',
   closeOsPanel('FlowerOfLifeEntropyExplorer') === true);
-check('close a dead panel is refused honestly',
+check('close a deleted panel id is refused honestly',
   closeOsPanel('DriftArchivePanel') === false);
 check('setSeekerAura service writes the same aura state',
   (() => {
@@ -105,16 +107,18 @@ check('setSeekerAura service writes the same aura state',
   })());
 
 console.log('OS panel inventory:');
-// 81 panels since the 2026-12-05 media-engine deploy added MediaStudioPanel
-// (was 80). Count is exact on purpose: a drift here means a panel was added
+// 76 panels: 81 since the 2026-12-05 media-engine deploy added
+// MediaStudioPanel, minus the 5 dead panels deleted in the catch-up
+// (Calendar, Email, Messaging, Drift Archive, Drift Differential).
+// Count is exact on purpose: a drift here means a panel was added
 // or dropped without the inventory test being told.
 const panels = listOsPanels();
-check('listPanels covers all 81 panels in PANEL_DEFINITIONS',
-  panels.length === PANEL_DEFINITIONS.length && panels.length === 81,
+check('listPanels covers all 76 panels in PANEL_DEFINITIONS',
+  panels.length === PANEL_DEFINITIONS.length && panels.length === 76,
   `got ${panels.length}, definitions ${PANEL_DEFINITIONS.length}`);
-check('exactly 5 dead panels, matching DEAD_PANEL_IDS',
-  panels.filter((p) => p.status === 'dead').length === 5
-  && DEAD_PANEL_IDS.size === 5
+check('exactly 0 dead panels, matching DEAD_PANEL_IDS',
+  panels.filter((p) => p.status === 'dead').length === 0
+  && DEAD_PANEL_IDS.size === 0
   && [...DEAD_PANEL_IDS].every((id) => isOsPanelDead(id)));
 check('every dead panel entry carries a reason in DEAD_PANEL_REASONS',
   panels.filter((p) => p.status === 'dead')
@@ -165,10 +169,10 @@ check('Buga is refused honestly — no Buga panel exists',
     const r = dispatchPanelCommand('open the Buga panel');
     return r.handled === true && r.ok === false && /no Buga panel/i.test(r.reason ?? '');
   })());
-check('a dead panel is refused honestly by the dispatcher',
+check('a deleted panel is refused honestly by the dispatcher',
   (() => {
     const r = dispatchPanelCommand('open the Drift Archive panel');
-    return r.handled === true && r.ok === false && /dead/i.test(r.reason ?? '');
+    return r.handled === true && r.ok === false && /couldn't find a panel/i.test(r.reason ?? '');
   })());
 check('an ordinary question is not a panel command (falls through to the model)',
   dispatchPanelCommand('what is the weather like today').handled === false);

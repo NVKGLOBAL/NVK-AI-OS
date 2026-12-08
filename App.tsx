@@ -37,8 +37,6 @@ import CosmicResonanceDashboardPanel from './components/panels/CosmicResonanceDa
 import CrystalFormationPanel from './components/panels/CrystalFormationPanel';
 import DatachegaResthetPanel from './components/panels/DatachegaResthetPanel';
 import DreambloomGenesisPanel from './components/panels/DreambloomGenesisPanel';
-import DriftArchivePanel from './components/panels/DriftArchivePanel';
-import DriftDifferentialOverlay from './components/panels/DriftDifferentialOverlay';
 import EchoCreationCanvas from './components/EchoCreationCanvas';
 import { EchoScribePanel } from './components/EchoScribePanel';
 import EmeraldTabletDecryptionPanel from './components/panels/EmeraldTabletDecryptionPanel';
@@ -90,10 +88,7 @@ import NexusTerminal from './components/panels/NexusTerminal';
 import { CodexObeliskPanel } from './components/panels/CodexObeliskPanel'; 
 import PricingPage from './components/PricingPage';
 import ClockTimerPanel from './components/panels/ClockTimerPanel';
-import CalendarPanel from './components/panels/CalendarPanel';
 import MapsPanel from './components/panels/MapsPanel';
-import EmailPanel from './components/panels/EmailPanel';
-import MessagingPanel from './components/panels/MessagingPanel';
 import FileSystemPanel from './components/panels/FileSystemPanel';
 import GlyphPanel from './components/panels/GlyphPanel';
 import ClusterConfigPanel from './components/panels/ClusterConfigPanel';
@@ -1625,19 +1620,6 @@ const mockShatterpointData = {
         return wrapInProviders(<DatachegaResthetPanel  />);
       case 'DreambloomGenesisPanel':
         return wrapInProviders(<DreambloomGenesisPanel  />);
-      case 'DriftArchivePanel':
-        return wrapInProviders(<DriftArchivePanel glyphNodeId={null}  />);
-      case 'DriftDifferentialOverlay':
-        return wrapInProviders(<DriftDifferentialOverlay 
-            currentEntropy={effectiveEntropy} 
-            glyphDriftHistory={[]} 
-            glyphMutationNodes={glyphMutationNodes} 
-            currentRitualContext="None" 
-            isGeminiGenerating={isGenerating} 
-             
-            logGeminiNarrativeDriftEvent={logGeminiNarrativeDriftEvent} 
-            ritualHistory={historicalEvents} 
-        />);
       case 'EchoCreationCanvas':
         return wrapInProviders(<EchoCreationCanvas  />);
       case 'EmeraldTabletDecryptionPanel':
@@ -1764,14 +1746,8 @@ const mockShatterpointData = {
         return wrapInProviders(<PricingPage />);
       case 'ClockTimerPanel':
         return wrapInProviders(<ClockTimerPanel />);
-      case 'CalendarPanel':
-        return wrapInProviders(<CalendarPanel />);
       case 'MapsPanel':
         return wrapInProviders(<MapsPanel />);
-      case 'EmailPanel':
-        return wrapInProviders(<EmailPanel />);
-      case 'MessagingPanel':
-        return wrapInProviders(<MessagingPanel />);
       case 'FileSystemPanel':
         return wrapInProviders(<FileSystemPanel />);
       case 'DocumentWorkspace':

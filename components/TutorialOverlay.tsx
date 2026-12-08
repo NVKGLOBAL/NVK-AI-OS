@@ -26,7 +26,7 @@ const TUTORIAL_STEPS: TutorialStep[] = [
   },
   {
     title: "2. Panels live around NVK",
-    content: "Panels live around NVK. Click a node to open one — the Dock at the bottom opens any panel too.",
+    content: "Panels live around NVK — Media Studio makes images and video, Files keeps your work on your device, and every action shows its approval tier before it runs. Click a node to open one — the Dock at the bottom opens any panel too.",
     target: ".dock-container",
     icon: "ri-menu-line"
   },

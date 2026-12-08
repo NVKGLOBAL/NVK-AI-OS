@@ -25,17 +25,10 @@
 
       console.warn("[NVK Log Captured]:", errorMsg, sourceFile);
 
-      // Post telemetry
-      fetch('/api/log-error', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          error: errorMsg,
-          stack: errorStack,
-          url: window.location.href,
-          info: `Source: ${sourceFile}:${event.lineno}:${event.colno}`
-        })
-      }).catch(e => console.warn("Log endpoint inaccessible:", e));
+      // NOTE 2026-12-06: no telemetry POST here. The live site is a static
+      // GitHub Pages build — there is no /api/log-error endpoint, so the old
+      // fetch() 404'd on every captured error. Errors are logged to the
+      // console only. server.ts still runs /api/log-error for local dev.
     });
 
     window.addEventListener('unhandledrejection', function(event) {
@@ -56,16 +49,8 @@
 
       console.warn("[NVK Rejection Captured]:", errorMsg);
 
-      fetch('/api/log-error', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          error: `Unhandled Rejection: ${errorMsg}`,
-          stack: errorStack,
-          url: window.location.href,
-          info: 'Promise unhandled rejection'
-        })
-      }).catch(e => console.warn("Log endpoint inaccessible:", e));
+      // NOTE 2026-12-06: no telemetry POST (see error handler above — the
+      // static live build has no /api/log-error endpoint).
     });
   </script>
   <title>NVK - NVK GLOBAL - Experience the future today</title>
@@ -73,6 +58,15 @@
   <meta property="og:title" content="NVK - NVK GLOBAL - Experience the future today" />
   <meta property="og:description" content="AI you own. Local-first intelligence. Your data stays with you by default. Tell NVK what you want to accomplish." />
   <meta name="theme-color" content="#020617" />
+  <link rel="canonical" href="https://nvkglobal.github.io/NVK-AI-OS/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://nvkglobal.github.io/NVK-AI-OS/" />
+  <meta property="og:image" content="https://nvk.global/assets/logo-nvk.png" />
+  <meta property="og:image:alt" content="NVK Global logo \u2014 bold black NVK on a cyan disc" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="NVK - NVK GLOBAL - Experience the future today" />
+  <meta name="twitter:description" content="AI you own. Local-first intelligence. Your data stays with you by default. Tell NVK what you want to accomplish." />
+  <meta name="twitter:image" content="https://nvk.global/assets/logo-nvk.png" />
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="data:;base64,iVBORw0KGgo="> <!-- Default favicon to prevent 404 -->
   <script>
@@ -691,6 +685,17 @@
 
   </style>
 <link rel="stylesheet" href="/index.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    "name": "NVK OS",
+    "url": "https://nvkglobal.github.io/NVK-AI-OS/",
+    "description": "AI you own. Local-first intelligence. Your data stays with you by default.",
+    "applicationCategory": "BusinessApplication",
+    "operatingSystem": "Web"
+  }
+  </script>
 </head>
 <body>
   <div id="root"></div>
