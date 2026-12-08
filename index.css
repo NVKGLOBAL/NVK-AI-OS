@@ -25,6 +25,33 @@
   --animate-spiral-draw: spiralDraw 3s ease-out forwards;
   --animate-node-entropy-pulse: nodeEntropyPulse 2s infinite ease-in-out;
   --animate-fade-in-up: fadeInUp 0.5s ease-out forwards;
+
+  /* NVK avatar face motion (Dec 8, 2026, v2) — HONEST PROCEDURAL motion
+     on the still image. No armor videos exist, so working/idle is real
+     CSS keyframe motion driven by the live orb state, never a relabelled
+     still and never a fake activity loop: the mode prop comes from the
+     real orb state, the keyframes only make that state visible. */
+  --animate-nvk-avatar-idle-bob: nvkAvatarIdleBob 4s ease-in-out infinite;
+  --animate-nvk-avatar-working-bob: nvkAvatarWorkingBob 0.9s ease-in-out infinite;
+  --animate-nvk-avatar-ring-spin: nvkAvatarRingSpin 1.2s linear infinite;
+  --animate-nvk-avatar-glow-pulse: nvkAvatarGlowPulse 2.4s ease-in-out infinite;
+  --animate-nvk-avatar-glow-pulse-fast: nvkAvatarGlowPulse 0.9s ease-in-out infinite;
+
+  @keyframes nvkAvatarIdleBob {
+    0%, 100% { transform: translateY(0) scale(1); }
+    50% { transform: translateY(-2.5%) scale(1.01); }
+  }
+  @keyframes nvkAvatarWorkingBob {
+    0%, 100% { transform: translateY(0) scale(1); }
+    50% { transform: translateY(-4%) scale(1.03); }
+  }
+  @keyframes nvkAvatarRingSpin {
+    to { transform: rotate(360deg); }
+  }
+  @keyframes nvkAvatarGlowPulse {
+    0%, 100% { opacity: 0.55; }
+    50% { opacity: 1; }
+  }
 }
 
 body {

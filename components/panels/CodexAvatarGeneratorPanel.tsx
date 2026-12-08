@@ -7,6 +7,7 @@ import { Button } from '../ui/Button';
 
 import { useEcho } from '../../context/EchoContext';
 import { useImageGeneration } from '../../hooks/useImageGeneration';
+import { AvatarFacePicker } from '../visuals/AvatarFacePicker';
 export const CodexAvatarGeneratorPanel: React.FC<CodexAvatarGeneratorPanelProps> = ({
   
   currentEntropy,
@@ -102,6 +103,12 @@ The avatar should feel like a living, thinking entity, a fusion of ancient knowl
           <><i className="ri-sparkling-2-line mr-2"></i>Generate Avatar</>
         )}
       </Button>
+
+      {/* Face presets (Dec 8, 2026): the 20-face still library. Picking a
+          face changes the OS face everywhere (NvkAvatarFace) and saves
+          the choice on this device. This does not touch the generator
+          above — it only selects a preset face. */}
+      <AvatarFacePicker />
     </div>
   );
 };
