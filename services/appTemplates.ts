@@ -20,6 +20,11 @@
  *    failure. Small apps fit the 4096-token budget; large ones do not,
  *    and the builder says so instead of shipping a broken half-app.
  *
+ * Dec 8 (later): the pomodoro timer joined the templates for the same
+ * measured reason — the live gateway truncated a pomodoro app mid-file
+ * in 2 of 5 live runs even after the compact-prompt + short-retry
+ * repair, so a focus timer now builds offline every time.
+ *
  * A template is real, working, deployable code — the same as any
  * project scaffold. What it is NOT is a model generation: the panel
  * says which engine produced each app.
@@ -249,6 +254,34 @@ export const TODO_HTML = '<!DOCTYPE html>\n' +
 'window.NVKTodo={items:function(){return items.slice();},add:function(t){items.push({text:t,done:false});save();render();}};\n' +
 '</script></body></html>\n';
 
+export const POMODORO_HTML = '<!DOCTYPE html>\n' +
+'<html lang="en">\n' +
+'<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">\n' +
+'<title>{{TITLE}}</title>\n' +
+'<style>body{font-family:system-ui,sans-serif;background:#101418;color:#e8eef4;display:flex;justify-content:center;padding:20px}.box{width:320px;background:#1e293b;border-radius:12px;padding:20px;text-align:center}h1{font-size:18px;margin:0 0 4px}#mode{font-size:13px;opacity:.75;margin-bottom:10px}#time{font-size:56px;font-weight:700;font-variant-numeric:tabular-nums;margin:8px 0}.modes{display:flex;gap:6px;justify-content:center;margin-bottom:14px}.modes button{background:#334155;color:#fff;border:0;border-radius:8px;padding:8px 10px;cursor:pointer;font-size:13px}.modes button.on{background:#f59e0b}.ctrl{display:flex;gap:8px;justify-content:center}button.big{background:#22c55e;color:#06281a;border:0;border-radius:8px;padding:12px 20px;font-weight:700;font-size:16px;cursor:pointer}button.ghost{background:#334155;color:#fff;border:0;border-radius:8px;padding:12px 16px;font-weight:700;cursor:pointer}#dots{margin-top:14px;font-size:18px;letter-spacing:4px}#done{margin-top:8px;font-size:13px;opacity:.75}</style></head>\n' +
+'<body><div class="box"><h1>{{TITLE}}</h1><div id="mode">Focus</div><div id="time">25:00</div>' +
+'<div class="modes"><button data-m="focus" class="on">Focus 25</button><button data-m="short">Break 5</button><button data-m="long">Long 15</button></div>' +
+'<div class="ctrl"><button id="toggle" class="big">Start</button><button id="reset" class="ghost">Reset</button></div>' +
+'<div id="dots">○○○○</div><div id="done">0 sessions done</div></div>\n' +
+'<script>\n' +
+'var DUR={focus:1500,short:300,long:900};var LABEL={focus:"Focus",short:"Short Break",long:"Long Break"};\n' +
+'var mode="focus",left=DUR.focus,running=false,completed=0,timer=null;\n' +
+'function fmt(s){var m=Math.floor(s/60),r=s%60;return (m<10?"0":"")+m+":"+(r<10?"0":"")+r;}\n' +
+'function show(){document.getElementById("time").textContent=fmt(left);document.getElementById("mode").textContent=LABEL[mode];document.getElementById("toggle").textContent=running?"Pause":"Start";document.querySelectorAll("[data-m]").forEach(function(b){b.className=b.getAttribute("data-m")===mode?"on":"";});var filled=mode==="long"?4:completed%4;var d="";for(var i=0;i<4;i++)d+=i<filled?"●":"○";document.getElementById("dots").textContent=d;document.getElementById("done").textContent=completed+" session"+(completed===1?"":"s")+" done";try{document.title=fmt(left)+" — "+LABEL[mode];}catch(e){}}\n' +
+'function beep(){try{var C=window.AudioContext||window.webkitAudioContext;if(!C)return;var ctx=new C();var o=ctx.createOscillator();var g=ctx.createGain();o.connect(g);g.connect(ctx.destination);o.frequency.value=880;g.gain.value=0.08;o.start();o.stop(ctx.currentTime+0.4);}catch(e){}}\n' +
+'function finish(){beep();if(mode==="focus"){completed++;mode=completed%4===0?"long":"short";}else{mode="focus";}left=DUR[mode];running=false;if(timer){clearInterval(timer);timer=null;}show();}\n' +
+'function tick(){if(left>0)left--;if(left<=0){finish();}else{show();}}\n' +
+'function start(){if(running)return;running=true;timer=setInterval(tick,1000);show();}\n' +
+'function pause(){running=false;if(timer){clearInterval(timer);timer=null;}show();}\n' +
+'function reset(){pause();left=DUR[mode];show();}\n' +
+'function setMode(m){if(!DUR[m])return;pause();mode=m;left=DUR[m];show();}\n' +
+'document.getElementById("toggle").addEventListener("click",function(){running?pause():start();});\n' +
+'document.getElementById("reset").addEventListener("click",reset);\n' +
+'document.querySelectorAll("[data-m]").forEach(function(b){b.addEventListener("click",function(){setMode(b.getAttribute("data-m"));});});\n' +
+'show();\n' +
+'window.NVKPomodoro={state:function(){return {mode:mode,secondsLeft:left,running:running,completed:completed};},start:start,pause:pause,reset:reset,setMode:setMode,tick:tick,setSeconds:function(n){left=n;show();}};\n' +
+'</script></body></html>\n';
+
 /** Simple calculator — keyboard + buttons, no eval of user input beyond the expression builder. */
 export const CALCULATOR_HTML = '<!DOCTYPE html>\n' +
 '<html lang="en">\n' +
@@ -296,6 +329,14 @@ export const APP_TEMPLATES: AppTemplate[] = [
     description: 'A pocket calculator with buttons and keyboard support.',
     features: ['+ − × ÷', 'Keyboard support', 'Clear / equals'],
     html: CALCULATOR_HTML,
+  },
+  {
+    id: 'pomodoro',
+    keywords: ['pomodoro', 'pomodoro timer', 'focus timer', 'tomato timer'],
+    title: 'Pomodoro Timer',
+    description: 'A Pomodoro focus timer — 25-minute focus, 5-minute breaks, long break every 4 sessions.',
+    features: ['25 / 5 / 15-minute modes', 'Start / pause / reset', 'Session tracker', 'Sound on finish'],
+    html: POMODORO_HTML,
   },
 ];
 

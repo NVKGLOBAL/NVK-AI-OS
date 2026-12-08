@@ -11,7 +11,7 @@
  * THE BUILDER IS A HYBRID, AND EVERY APP SAYS WHICH ENGINE MADE IT:
  *
  *  1. VERIFIED TEMPLATES (services/appTemplates.ts) — hand-written,
- *     jsdom-tested single-file apps (chess, todo, calculator). No
+ *     jsdom-tested single-file apps (chess, todo, calculator, pomodoro). No
  *     model, no network, no key, no spend. Always works. The UI
  *     labels them "Verified template — runs fully offline".
  *
@@ -258,7 +258,7 @@ export async function buildApp(prompt: string, opts: BuildAppOptions = {}): Prom
   if (!cloudOn) {
     throw new Error(
       'APP_BUILD_NO_TEMPLATE: no verified template matches this request and cloud generation is off. ' +
-        'Turn cloud generation on in the App Preview panel, or ask for a chess game, a todo tracker, or a calculator.',
+        'Turn cloud generation on in the App Preview panel, or ask for a chess game, a todo tracker, a calculator, or a pomodoro timer.',
     );
   }
   const fetchImpl = opts.fetchImpl ?? fetch;
@@ -286,7 +286,7 @@ export async function buildApp(prompt: string, opts: BuildAppOptions = {}): Prom
     if ('error' in gen2) {
       throw new Error(
         `APP_GENERATION_FAILED: the cloud model could not produce a valid app for "${titleFromPrompt(request, request)}" ` +
-          `after 2 attempts — ${gen2.error}. Try a simpler request, or ask for a chess game, a todo tracker, or a calculator.`,
+          `after 2 attempts — ${gen2.error}. Try a simpler request, or ask for a chess game, a todo tracker, a calculator, or a pomodoro timer.`,
       );
     }
     gen = gen2;
@@ -295,7 +295,7 @@ export async function buildApp(prompt: string, opts: BuildAppOptions = {}): Prom
   if (!check.ok) {
     throw new Error(
       `APP_GENERATION_FAILED: the cloud model could not produce a valid app for "${titleFromPrompt(request, request)}" ` +
-        `after 2 attempts — ${check.errors.join('; ')}. Try a simpler request, or ask for a chess game, a todo tracker, or a calculator.`,
+        `after 2 attempts — ${check.errors.join('; ')}. Try a simpler request, or ask for a chess game, a todo tracker, a calculator, or a pomodoro timer.`,
     );
   }
   // Narrowing guard for the type checker: reaching here means the

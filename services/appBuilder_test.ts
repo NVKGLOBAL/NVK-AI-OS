@@ -6,7 +6,8 @@
  *  (1) known prompts return verified, working templates — a chess game
  *      that actually plays (Fool's mate = checkmate, castling, en
  *      passant, promotion), a todo tracker that saves/filters, a
- *      calculator that computes;
+ *      calculator that computes, a pomodoro timer that counts down
+ *      and switches modes;
  *  (2) novel prompts go through the CODEXA gateway with strict
  *      validation, one repair retry, and honest failure — never a
  *      placeholder, never a fake success;
@@ -19,7 +20,7 @@
  * (also wired into `npm test`.)
  */
 import { JSDOM } from 'jsdom';
-import { detectTemplate, CHESS_HTML, TODO_HTML, CALCULATOR_HTML } from './appTemplates';
+import { detectTemplate, CHESS_HTML, TODO_HTML, CALCULATOR_HTML, POMODORO_HTML } from './appTemplates';
 import {
   buildApp,
   validateAppHtml,
@@ -72,7 +73,8 @@ console.log('TEMPLATE DETECTION');
 check('chess prompt matches chess', detectTemplate('Make a chess game')?.id === 'chess');
 check('todo prompt matches todo', detectTemplate('Build an app that tracks my daily todos')?.id === 'todo');
 check('calculator prompt matches calculator', detectTemplate('I need a calculator')?.id === 'calculator');
-check('novel prompt matches nothing', detectTemplate('Build me a pomodoro timer') === null);
+check('pomodoro prompt matches pomodoro', detectTemplate('Build me a pomodoro timer')?.id === 'pomodoro');
+check('novel prompt matches nothing', detectTemplate('Build me a habit tracker app') === null);
 check('cloud toggle defaults on (no DOM in Node)', readCloudEnabled() === true);
 
 console.log('BUILDER — TEMPLATE PATH (no network)');
@@ -86,13 +88,16 @@ console.log('BUILDER — TEMPLATE PATH (no network)');
   const todo = await buildApp('track my daily todos');
   check('todo builds offline', todo.engine === 'verified-template' && todo.templateId === 'todo');
   check('todo html persists items', todo.html.includes('localStorage'));
+  const pomo = await buildApp('build me a pomodoro timer app');
+  check('pomodoro builds offline', pomo.engine === 'verified-template' && pomo.templateId === 'pomodoro');
+  check('pomodoro html is a complete file', validateAppHtml(pomo.html).ok);
 }
 
 // ------------------------------------------------------------------ gateway
 console.log('BUILDER — GATEWAY PATH (mocked fetch)');
 {
   const fetchOk = mockFetch([mockResponse(200, { text: GOOD_APP, tier: 'workers-ai', model: 'fast' })]);
-  const app = await buildApp('Build me a pomodoro timer', { fetchImpl: fetchOk as never });
+  const app = await buildApp('Build me a habit tracker app', { fetchImpl: fetchOk as never });
   check('novel prompt builds via gateway', app.engine === 'codexa-gateway');
   check('gateway tier recorded', app.tier === 'workers-ai');
   check('gateway app validates', validateAppHtml(app.html).ok);
@@ -103,7 +108,7 @@ console.log('BUILDER — GATEWAY PATH (mocked fetch)');
     mockResponse(200, { text: BROKEN_JS_APP, tier: 'workers-ai' }),
     mockResponse(200, { text: GOOD_APP, tier: 'workers-ai' }),
   ]);
-  const app = await buildApp('Build me a pomodoro timer', { fetchImpl: fetchRepair as never });
+  const app = await buildApp('Build me a habit tracker app', { fetchImpl: fetchRepair as never });
   check('repair retry fixes broken JS', validateAppHtml(app.html).ok);
 }
 {
@@ -114,7 +119,7 @@ console.log('BUILDER — GATEWAY PATH (mocked fetch)');
   ]);
   let msg = '';
   try {
-    await buildApp('Build me a pomodoro timer', { fetchImpl: fetchBad as never });
+    await buildApp('Build me a habit tracker app', { fetchImpl: fetchBad as never });
   } catch (e) {
     msg = String((e as Error)?.message || e);
   }
@@ -124,7 +129,7 @@ console.log('BUILDER — GATEWAY PATH (mocked fetch)');
   const fetch500 = mockFetch([mockResponse(500, { error: 'down' })]);
   let msg = '';
   try {
-    await buildApp('Build me a pomodoro timer', { fetchImpl: fetch500 as never });
+    await buildApp('Build me a habit tracker app', { fetchImpl: fetch500 as never });
   } catch (e) {
     msg = String((e as Error)?.message || e);
   }
@@ -134,7 +139,7 @@ console.log('BUILDER — GATEWAY PATH (mocked fetch)');
   const fetchBlank = mockFetch([mockResponse(200, { text: '   ', tier: 'workers-ai' })]);
   let msg = '';
   try {
-    await buildApp('Build me a pomodoro timer', { fetchImpl: fetchBlank as never });
+    await buildApp('Build me a habit tracker app', { fetchImpl: fetchBlank as never });
   } catch (e) {
     msg = String((e as Error)?.message || e);
   }
@@ -143,7 +148,7 @@ console.log('BUILDER — GATEWAY PATH (mocked fetch)');
 {
   let msg = '';
   try {
-    await buildApp('Build me a pomodoro timer', { cloudEnabled: false });
+    await buildApp('Build me a habit tracker app', { cloudEnabled: false });
   } catch (e) {
     msg = String((e as Error)?.message || e);
   }
@@ -330,6 +335,28 @@ function load(html: string) {
   check('calculator: 2+3=5', K.display() === '5', `got ${K.display()}`);
   K.press('C'); K.press('7'); K.press('*'); K.press('8'); K.press('=');
   check('calculator: 7*8=56', K.display() === '56', `got ${K.display()}`);
+}
+{
+  const w = load(POMODORO_HTML);
+  const P = w.NVKPomodoro as {
+    state(): { mode: string; secondsLeft: number; running: boolean; completed: number };
+    start(): void; pause(): void; reset(): void;
+    setMode(m: string): void; tick(): void; setSeconds(n: number): void;
+  };
+  const doc = w.document as Document;
+  check('pomodoro: starts at 25:00 focus', P.state().mode === 'focus' && P.state().secondsLeft === 1500);
+  check('pomodoro: display shows 25:00', (doc.querySelector('#time') as HTMLElement).textContent === '25:00');
+  for (let i = 0; i < 60; i++) P.tick();
+  check('pomodoro: 60 ticks count down to 24:00', P.state().secondsLeft === 1440 && (doc.querySelector('#time') as HTMLElement).textContent === '24:00', `got ${P.state().secondsLeft}`);
+  P.setMode('short');
+  check('pomodoro: short break is 5:00', P.state().mode === 'short' && P.state().secondsLeft === 300);
+  P.setMode('focus');
+  P.setSeconds(2);
+  P.tick(); P.tick();
+  check('pomodoro: finishing focus switches to break', P.state().mode === 'short' && P.state().secondsLeft === 300 && P.state().completed === 1, JSON.stringify(P.state()));
+  P.reset();
+  check('pomodoro: reset restores the mode length', P.state().secondsLeft === 300 && P.state().running === false);
+  P.pause();
 }
 
 if (failures > 0) {
