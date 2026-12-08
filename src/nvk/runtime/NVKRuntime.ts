@@ -4,6 +4,7 @@ import { executionEngine } from './ExecutionEngine';
 import { capabilityRegistry } from '../capabilities/CapabilityRegistry';
 import { nvkEventBus } from '../events/NVKEventBus';
 import { artifactRegistry, Artifact } from '../artifacts/ArtifactRegistry';
+import { taskEngine } from '../../../services/TaskEngine';
 import { sovereignLedger, type SovereignLedgerEntry } from '../../../services/SovereignLedger';
 import type { NVKEvidence } from '../../../types';
 
@@ -189,9 +190,17 @@ export class NVKRuntime {
     // the engine blocks any capability that requires confirmation.
     const confirmedByUser = req.context?.confirmedByUser === true;
     const confirmedAt = typeof req.context?.confirmedAt === 'number' ? req.context.confirmedAt : undefined;
+    // Dec 8, 2026 (round 3): record the run in the TaskEngine so
+    // System Monitor's Active Tasks shows real runs. Before this,
+    // nothing ever fed the engine and the monitor always read "No
+    // tasks executed in this session" — even after real runs. Only
+    // runs that reach execution are recorded (the needs-input returns
+    // above create no task: nothing executed).
+    const runTask = taskEngine.createTask(req.input);
     const execResult = await executionEngine.executePlan(graph, { confirmedByUser, confirmedAt });
-    
+
     if (execResult.error) {
+       taskEngine.completeTask(runTask.id, 'FAILED', undefined, String(execResult.error.message || execResult.error));
        nvkEventBus.publish({ type: 'ui.state_changed', state: 'FAILED' });
        return {
          taskId,
@@ -206,6 +215,7 @@ export class NVKRuntime {
        };
     }
     
+    taskEngine.completeTask(runTask.id, 'COMPLETED', execResult.result);
     nvkEventBus.publish({ type: 'ui.state_changed', state: 'COMPLETED' });
     nvkEventBus.publish({ type: 'task.completed', taskId, result: execResult.result });
     

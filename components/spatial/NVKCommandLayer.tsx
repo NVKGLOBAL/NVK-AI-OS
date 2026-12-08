@@ -404,6 +404,33 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
         spawnAppId = 'NexusTerminal';
       }
 
+      // Dec 8, 2026 — round 3 live failure: the research chat claimed
+      // a document was written, but the Document Workspace opened
+      // BLANK. The runtime DID return the created document
+      // (runtimeResponse.artifacts), but nothing here handed it to the
+      // workspace: App always rendered the workspace with the default
+      // title, and the workspace loads by title, so the created doc
+      // (different title, real id) was never opened. Pass the created
+      // document through initialData so the workspace opens THAT
+      // document — by id, with its real title and content.
+      let initialData: any = undefined;
+      if (
+        (runtimeResponse.intent === 'research_report' || runtimeResponse.intent === 'document_generation') &&
+        runtimeResponse.status === 'complete'
+      ) {
+        const created =
+          (runtimeResponse.artifacts || []).find((a: any) => a && a.type === 'document') ||
+          (runtimeResponse.artifacts || [])[0];
+        if (created) {
+          initialData = {
+            documentId: created.id,
+            title: created.title,
+            content: created.content || '',
+            type: 'document',
+          };
+        }
+      }
+
       const processed: ProcessedNVKIntent = {
         interpretedAction: {
           id: runtimeResponse.taskId,
@@ -414,7 +441,8 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
           createdAt: Date.now()
         },
         replyMessage: runtimeResponse.message,
-        spawnAppId
+        spawnAppId,
+        initialData
       };
 
       let responseText = processed.replyMessage;

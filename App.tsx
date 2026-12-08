@@ -1767,7 +1767,15 @@ const mockShatterpointData = {
       case 'FileSystemPanel':
         return wrapInProviders(<FileSystemPanel />);
       case 'DocumentWorkspace':
-        return wrapInProviders(<DocumentWorkspace initialData={nvkCustomDocData} initialTitle="NVK Global — Living Intelligence OS" />);
+        // Dec 8, 2026 (round 3): the workspace used to ALWAYS open with
+        // the default title, so a research report created moments
+        // earlier (different title, real id) never appeared — the panel
+        // showed a blank template while the document sat unread in the
+        // store. Open the handed-in document by id, under its real
+        // title, and remount (key) when a different document is handed
+        // in so a fresh report replaces the previous one instead of
+        // showing stale content.
+        return wrapInProviders(<DocumentWorkspace key={nvkCustomDocData?.documentId ?? 'default-doc'} initialData={nvkCustomDocData} initialTitle={nvkCustomDocData?.title || 'NVK Global — Living Intelligence OS'} initialDocumentId={nvkCustomDocData?.documentId} />);
       case 'AppPreviewPanel':
         return wrapInProviders(<AppPreviewPanel />);
       case 'WorkflowWorkspace':

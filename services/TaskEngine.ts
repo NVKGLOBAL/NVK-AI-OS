@@ -58,6 +58,27 @@ class TaskEngine {
     task.lastUpdate = Date.now();
   }
 
+  /** Mark a task finished. The runtime (NVKRuntime.execute) is the
+      only writer of real runs — without this, System Monitor's Active
+      Tasks stayed "No tasks executed in this session" forever even
+      after real chess/research runs, because nothing ever fed the
+      engine. Only runs that actually execute are recorded: early
+      needs-input returns never create a task. */
+  completeTask(taskId: string, status: 'COMPLETED' | 'FAILED', result?: unknown, error?: string): void {
+    const task = this.tasks.get(taskId);
+    if (!task) return;
+    task.status = status;
+    task.progress = status === 'COMPLETED' ? 100 : task.progress;
+    if (result !== undefined) task.result = result;
+    if (error !== undefined) task.error = error;
+    task.lastUpdate = Date.now();
+    if (status === 'COMPLETED') {
+      eventBus.publish({ type: 'TASK_COMPLETED', taskId });
+    } else {
+      eventBus.publish({ type: 'TASK_FAILED', taskId, error: error ?? 'task failed' });
+    }
+  }
+
   getTask(taskId: string): NVKTask | undefined {
     return this.tasks.get(taskId);
   }

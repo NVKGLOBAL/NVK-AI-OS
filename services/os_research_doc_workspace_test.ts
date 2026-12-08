@@ -1,0 +1,145 @@
+/**
+ * NVK OS research-document workspace test (Dec 8, 2026 — Failure 2,
+ * round 3).
+ *
+ * Root cause, proven from the live test: the research chat claimed a
+ * document was written (doc-1796770294198), but the Document & Pitch
+ * Deck workspace was EMPTY in both views and File System /uploads
+ * listed only the 6 pre-existing seed files. The document WAS in the
+ * store — nothing ever handed it to the workspace:
+ *   1. NVKCommandLayer built the spawn action from the runtime
+ *      response but never attached the created document (which the
+ *      runtime DID return in `artifacts`).
+ *   2. App always rendered the workspace with the default title
+ *      ("NVK Global — Living Intelligence OS") and the workspace
+ *      loads by title — a title that never matched the created
+ *      report's title.
+ *   3. File System reads /api/fs/list, which does not exist on the
+ *      static Pages deploy, so it only ever showed 6 hard-coded seed
+ *      files; DocumentStore documents were never listed.
+ *   4. Bonus seam: System Monitor's Active Tasks always read "No
+ *      tasks executed in this session" because nothing ever fed the
+ *      TaskEngine — real runs were invisible there too.
+ *
+ * This test proves the fixed chain end to end (no network: stubbed
+ * search + stubbed gateway for research, offline chess template for
+ * the runtime): research writes a document -> it reads back by id ->
+ * it appears in the store listing (the File System merge source) ->
+ * the runtime records the run in the TaskEngine -> and the source
+ * markers for every seam (command layer -> App -> workspace -> file
+ * system) are present in the shipped code.
+ *
+ * Run: npx tsx services/os_research_doc_workspace_test.ts
+ * (also wired into `npm test`.)
+ */
+import { readFileSync } from 'node:fs';
+import { runResearchReport } from './researchReport';
+import { documentStore } from './DocumentStore';
+import { nvkRuntime } from '../src/nvk/runtime/NVKRuntime';
+import { taskEngine } from './TaskEngine';
+import { artifactRegistry } from '../src/nvk/artifacts/ArtifactRegistry';
+
+let failures = 0;
+const check = (name: string, ok: boolean, detail = '') => {
+  if (ok) {
+    console.log(`  PASS ${name}`);
+  } else {
+    failures++;
+    console.error(`  FAIL ${name} ${detail}`);
+  }
+};
+
+const SEARCH_RESULTS = [
+  {
+    title: 'Commercial solar in Texas',
+    url: 'https://example.com/texas-solar',
+    snippet: 'Texas added record commercial solar capacity in 2025.',
+    source: 'Example',
+  },
+  {
+    title: 'Solar power in the United States',
+    url: 'https://example.com/us-solar',
+    snippet: 'Utility-scale solar is the fastest-growing US power source.',
+    source: 'Example',
+  },
+];
+const stubSearch = async () => ({ results: SEARCH_RESULTS, sourcesUsed: ['Wikipedia'] });
+const gatewayFetch = ((async () => ({
+  ok: true,
+  status: 200,
+  json: async () => ({ text: '### Texas\n\nCommercial solar in Texas is growing fast.', tier: 'workers-ai', model: 'test-model' }),
+})) as unknown) as typeof fetch;
+
+// 1 — research writes a real document, readable by id (the key the
+// workspace now opens by) and present in the store listing (the key
+// the File System panel now merges in).
+const report = await runResearchReport('commercial solar in Texas', {
+  searchFn: stubSearch,
+  fetchImpl: gatewayFetch,
+});
+check('research completes all 3 steps', report.steps.length === 3 && report.steps.every((s) => s.status === 'done'));
+const byId = await documentStore.getDocument(report.documentId);
+check('report reads back by id', !!byId && byId.title === report.title);
+check(
+  'report content carries findings + both source URLs',
+  !!byId && byId.content.includes('Commercial solar in Texas is growing fast.') &&
+    byId.content.includes('https://example.com/texas-solar') &&
+    byId.content.includes('https://example.com/us-solar'),
+);
+const listed = await documentStore.listDocuments();
+check('report appears in the store listing (File System merge source)', listed.some((d) => d.id === report.documentId));
+
+// The runtime returns the created document in `artifacts` — the exact
+// payload the command layer now forwards to the workspace.
+const runtimeReport = await nvkRuntime.execute({ input: 'make a chess game', sessionId: 'workspace-test' });
+check('offline chess run completes', runtimeReport.status === 'complete', runtimeReport.message);
+const chessArt = artifactRegistry.getAllArtifacts().find((a) => a.title.toLowerCase().includes('chess'));
+check('runtime returns the created artifact with id + title + content', !!chessArt && !!chessArt.id && !!chessArt.title && typeof chessArt.content === 'string');
+
+// 2 — real runs are recorded in the TaskEngine (Active Tasks).
+const tasks = taskEngine.getAllTasks();
+check(
+  'runtime run is recorded as a COMPLETED task',
+  tasks.some((t) => t.objective === 'make a chess game' && t.status === 'COMPLETED' && t.progress === 100),
+  `tasks: ${tasks.map((t) => `${t.objective}:${t.status}`).join(', ')}`,
+);
+
+// 3 — the seam markers must be in the shipped source.
+const layer = readFileSync('components/spatial/NVKCommandLayer.tsx', 'utf8');
+check(
+  'command layer forwards the created document as initialData',
+  layer.includes('documentId: created.id') && layer.includes('initialData\n      };'),
+  'initialData handoff missing',
+);
+check(
+  'command layer only forwards documents for document intents',
+  layer.includes("runtimeResponse.intent === 'research_report' || runtimeResponse.intent === 'document_generation'"),
+);
+const workspace = readFileSync('components/panels/DocumentWorkspace.tsx', 'utf8');
+check('workspace accepts a document id prop', workspace.includes('initialDocumentId?: string'));
+check(
+  'workspace loads by id before falling back to title',
+  workspace.includes('initialDocumentId') && workspace.includes('documentStore.getDocument(initialDocumentId)'),
+);
+const app = readFileSync('App.tsx', 'utf8');
+check(
+  'App opens the workspace by the handed-in document id + title',
+  app.includes('initialDocumentId={nvkCustomDocData?.documentId}') && app.includes("initialTitle={nvkCustomDocData?.title || 'NVK Global — Living Intelligence OS'}"),
+);
+check(
+  'App remounts the workspace when a different document is handed in',
+  app.includes("key={nvkCustomDocData?.documentId ?? 'default-doc'}"),
+);
+const fs = readFileSync('components/panels/FileSystemPanel.tsx', 'utf8');
+check('file system merges stored documents into the uploads listing', fs.includes('documentStore.listDocuments()'));
+check('file system reads a stored document from the store, not /api/fs', fs.includes('documentStore.getDocument(docId)'));
+const engine = readFileSync('services/TaskEngine.ts', 'utf8');
+check('TaskEngine can complete a task', engine.includes('completeTask(taskId: string'));
+const runtime = readFileSync('src/nvk/runtime/NVKRuntime.ts', 'utf8');
+check('runtime records executed runs in the TaskEngine', runtime.includes('taskEngine.createTask(req.input)') && runtime.includes("taskEngine.completeTask(runTask.id, 'COMPLETED'"));
+
+if (failures > 0) {
+  console.error(`\n${failures} check(s) failed.`);
+  process.exit(1);
+}
+console.log('\nAll research-document workspace checks passed.');

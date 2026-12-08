@@ -17,12 +17,17 @@ interface DocumentWorkspaceProps {
   initialTitle?: string;
   initialType?: 'pitch_deck' | 'document' | 'memo';
   initialData?: any;
+  /** Dec 8, 2026 (round 3): the id of the document to open. Loading by
+      id is what makes a just-created research report actually appear —
+      loading by title alone could never match it. */
+  initialDocumentId?: string;
 }
 
 export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
   initialTitle = 'NVK Global — Living Intelligence OS',
   initialType = 'pitch_deck',
-  initialData
+  initialData,
+  initialDocumentId
 }) => {
   const [docType, setDocType] = useState<'pitch_deck' | 'document'>(initialType === 'pitch_deck' ? 'pitch_deck' : 'document');
   const [currentSlideIndex, setCurrentSlideIndex] = useState(0);
@@ -51,27 +56,37 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
     typeof initialData?.content === 'string' ? initialData.content : ''
   );
 
-  // On mount, reload a previously saved document with this title, if
-  // one exists — the document persists across reloads.
+  // On mount (and whenever a NEW document is handed in), load that
+  // document — by id when one is given. The old code only loaded by
+  // title, and the title the workspace was rendered with (the default)
+  // never matched the title of a document research had just created,
+  // so the workspace always opened blank even though the document was
+  // sitting in the store. A document handed in by id opens by id.
   useEffect(() => {
     let cancelled = false;
-    documentStore.getDocumentByTitle(initialTitle).then((stored) => {
-      if (cancelled || !stored) return;
-      setDocId(stored.id);
-      setLoadNote(`Loaded saved document from ${new Date(stored.updatedAt).toLocaleString()}.`);
-      if (stored.type === 'pitch_deck' && stored.slides && stored.slides.length > 0) {
-        setSlides(stored.slides);
-        setDocType('pitch_deck');
-      } else {
-        setDocContent(stored.content);
-        setDocType('document');
+    const load = async () => {
+      try {
+        const stored = initialDocumentId
+          ? await documentStore.getDocument(initialDocumentId)
+          : await documentStore.getDocumentByTitle(initialTitle);
+        if (cancelled || !stored) return;
+        setDocId(stored.id);
+        setLoadNote(`Loaded saved document from ${new Date(stored.updatedAt).toLocaleString()}.`);
+        if (stored.type === 'pitch_deck' && stored.slides && stored.slides.length > 0) {
+          setSlides(stored.slides);
+          setDocType('pitch_deck');
+        } else {
+          setDocContent(stored.content);
+          setDocType('document');
+        }
+        setCurrentSlideIndex(0);
+      } catch {
+        if (!cancelled) setLoadNote(null);
       }
-      setCurrentSlideIndex(0);
-    }).catch(() => {
-      if (!cancelled) setLoadNote(null);
-    });
+    };
+    load();
     return () => { cancelled = true; };
-  }, [initialTitle]);
+  }, [initialTitle, initialDocumentId]);
 
   const buildStoredDoc = (): Omit<StoredDocument, 'id' | 'createdAt' | 'updatedAt'> => ({
     title: initialTitle,

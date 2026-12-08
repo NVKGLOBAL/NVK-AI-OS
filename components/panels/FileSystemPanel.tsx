@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { documentStore, documentDownload, documentToMarkdown } from '../../services/DocumentStore';
 
 interface FileItem {
   name: string;
@@ -23,6 +24,11 @@ const FileSystemPanel: React.FC = () => {
   ]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const shellInputRef = useRef<HTMLInputElement>(null);
+  // Dec 8, 2026 (round 3): documents created by research live in
+  // DocumentStore (IndexedDB), not on the /api/fs backend. Filename
+  // (the .md download name) -> stored document id, for the uploads
+  // listing below.
+  const docNameToIdRef = useRef<Record<string, string>>({});
 
   const [selectedFile, setSelectedFile] = useState<FileItem | null>(null);
   const [fileContent, setFileContent] = useState<string | null>(null);
@@ -76,6 +82,26 @@ const FileSystemPanel: React.FC = () => {
         { name: 'logs', type: 'folder', size: 0, date: new Date().toISOString() },
       ]);
     }
+    // Dec 8, 2026 (round 3): on the static Pages deploy the /api/fs
+    // backend does not exist, so this panel only ever showed the 6
+    // hard-coded seed files above — a research report created moments
+    // earlier was invisible here even though it was really stored.
+    // List stored documents as real .md files in the uploads root.
+    if (currentPath === 'uploads') {
+      try {
+        const docs = await documentStore.listDocuments();
+        const byName: Record<string, string> = {};
+        const docFiles: FileItem[] = docs.map((d) => {
+          const name = documentDownload(d).filename;
+          byName[name] = d.id;
+          return { name, type: 'file', size: new TextEncoder().encode(d.content).length, date: new Date(d.updatedAt).toISOString() };
+        });
+        docNameToIdRef.current = byName;
+        setFiles((prev) => [...prev.filter((f) => !byName[f.name]), ...docFiles]);
+      } catch {
+        // Documents stay unlisted; the seed/API files above still show.
+      }
+    }
   };
 
   useEffect(() => {
@@ -120,6 +146,26 @@ const FileSystemPanel: React.FC = () => {
   const handleFileClick = async (file: FileItem) => {
     if (file.type === 'folder') {
       changePath(`${currentPath}/${file.name}`);
+      return;
+    }
+
+    // A stored document (research report, created doc) reads from the
+    // DocumentStore, not from /api/fs/download — that endpoint does
+    // not exist on the static deploy and used to answer with an error.
+    const docId = docNameToIdRef.current[file.name];
+    if (docId) {
+      setSelectedFile(file);
+      setIsViewing(true);
+      setIsEditing(false);
+      try {
+        const stored = await documentStore.getDocument(docId);
+        const text = stored ? documentToMarkdown(stored) : '[Document no longer in store]';
+        setFileContent(text);
+        setEditedContent(text);
+      } catch {
+        setFileContent('[Error loading document from store]');
+        setEditedContent('[Error loading document]');
+      }
       return;
     }
 
@@ -215,6 +261,20 @@ const FileSystemPanel: React.FC = () => {
   const handleDeleteFile = async (filename: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     if (!confirm(`Are you absolutely sure you want to delete ${filename}? This action is irreversible.`)) {
+      return;
+    }
+
+    // A stored document deletes from the DocumentStore, where it
+    // actually lives — /api/fs/delete cannot reach it.
+    const docId = docNameToIdRef.current[filename];
+    if (docId) {
+      await documentStore.deleteDocument(docId);
+      if (selectedFile?.name === filename) {
+        setIsViewing(false);
+        setSelectedFile(null);
+      }
+      showNotification('Document deleted from store', 'success');
+      fetchFiles();
       return;
     }
 

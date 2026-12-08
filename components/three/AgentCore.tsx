@@ -4,6 +4,78 @@ import * as THREE from 'three';
 import { AgentCoreState } from '../../types';
 import { useSystemState } from '../../context/SystemContext';
 
+// Dec 8, 2026 — round 3 live failure: the Split-stage core was a FLAT
+// PALE MINT DISC. Root cause, proven from the live bundle: the stage
+// the live test saw ("LIVE 3D SPATIAL STAGE" badge exists ONLY in the
+// Split branch, App.tsx) renders JarvisDesktop3D -> AgentCore, NOT
+// CodexOrbSystem. Round 2 fixed CodexOrbSystem's shader (immersive
+// mode only) — the right fix for NvK's phone, the wrong component for
+// the desktop/cloud live test. This core was a MeshBasicMaterial sphere
+// in #00ffb3: unlit, perfectly uniform, so NO streams or lattice could
+// ever appear on it. Worse, its "lattice" (the particle cloud) sat at
+// radius 1.25-1.5 while the opaque core sphere had radius `size` (2.5
+// in Split mode) — the particles were INSIDE the sphere, invisible.
+// The wireframe cage (opacity 0.35, additive) read only as a faint halo.
+//
+// This file now gives the Split core a real structured surface: a small
+// custom GLSL shader (flowing green bands + fresnel rim + pulse), the
+// particle shell moved OUTSIDE the core radius, two counter-rotating
+// wireframe lattice shells, brighter atmosphere, and two tilted stream
+// rings. The core stays sovereign green in every state — the state
+// colour lives on the shells/rings/particles, never on the core itself.
+
+export const AGENT_CORE_VERTEX_SHADER = /* glsl */ `
+  varying vec3 vNormal;
+  varying vec3 vPos;
+  void main() {
+    vNormal = normalize(normalMatrix * normal);
+    vPos = position;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+export const AGENT_CORE_FRAGMENT_SHADER = /* glsl */ `
+  uniform float uTime;
+  uniform float uActivity;
+  varying vec3 vNormal;
+  varying vec3 vPos;
+  void main() {
+    vec3 n = normalize(vNormal);
+    float facing = clamp(dot(n, vec3(0.0, 0.0, 1.0)), 0.0, 1.0);
+    float rim = pow(1.0 - facing, 2.0);
+    vec3 p = normalize(vPos);
+    float lon = atan(p.y, p.x);
+    float lat = p.z;
+    // Two crossing wave families = visible flowing streams that move
+    // with time. They are computed from the sphere's own surface
+    // angles, so they wrap the face of the orb instead of sitting on
+    // some buried ring inside it (the CodexOrbSystem torus mistake).
+    float stream1 = sin(lon * 5.0 + lat * 6.0 - uTime * 1.4);
+    float stream2 = sin(lat * 9.0 + lon * 2.0 + uTime * 2.1);
+    float flow = smoothstep(0.55, 1.0, stream1) * 0.75
+               + smoothstep(0.60, 1.0, stream2) * 0.55;
+    float pulse = 0.88 + 0.12 * sin(uTime * 2.0);
+    // Green-dominant by construction: blue stays under half of green
+    // everywhere, red is near zero. No cyan wash.
+    vec3 deepGreen = vec3(0.02, 0.38, 0.14);
+    vec3 brightGreen = vec3(0.04, 1.00, 0.42);
+    vec3 col = mix(deepGreen, brightGreen, clamp(flow, 0.0, 1.0));
+    col += vec3(0.05, 0.90, 0.40) * rim * 0.85;
+    col *= pulse * (0.9 + uActivity * 0.5);
+    gl_FragColor = vec4(col, 1.0);
+  }
+`;
+
+/**
+ * Particle-shell radius for a core of radius `size`. The old cloud used
+ * a fixed 1.25-1.5 radius while the Split core is radius 2.5, so every
+ * particle was buried inside the opaque sphere. The shell now always
+ * orbits OUTSIDE the core surface.
+ */
+export function agentCoreParticleRadius(size: number, rand: number): number {
+  return size * (1.32 + rand * 0.18);
+}
+
 interface AgentCoreProps {
   state: AgentCoreState;
   color?: string;
@@ -12,9 +84,9 @@ interface AgentCoreProps {
   onOrbClick?: () => void;
 }
 
-export const AgentCore: React.FC<AgentCoreProps> = ({ 
-  state = 'idle', 
-  color = '#00ffb3', 
+export const AgentCore: React.FC<AgentCoreProps> = ({
+  state = 'idle',
+  color = '#00ffb3',
   size = 1.0,
   onOrbClick
 }) => {
@@ -22,20 +94,43 @@ export const AgentCore: React.FC<AgentCoreProps> = ({
   const atmosphereRef = useRef<THREE.Mesh>(null);
   const particlesRef = useRef<THREE.Points>(null);
   const coreRef = useRef<THREE.Group>(null);
-  
+  const shellRef = useRef<THREE.Mesh>(null);
+  const shell2Ref = useRef<THREE.Mesh>(null);
+  const ring1Ref = useRef<THREE.Mesh>(null);
+  const ring2Ref = useRef<THREE.Mesh>(null);
+
   const { performanceTier } = useSystemState();
 
-  // State-specific visual properties
+  // State-specific visual properties. The CORE stays green in every
+  // state (uActivity only brightens it); the state colour lives on the
+  // lattice shells, particles and stream rings.
   const stateConfig = useMemo(() => {
     switch (state) {
-      case 'listening': return { color: '#00ffb3', distort: 0.4, speed: 4, intensity: 2.5 };
-      case 'thinking': return { color: '#7B61FF', distort: 0.6, speed: 6, intensity: 3 };
-      case 'speaking': return { color: '#FFD700', distort: 0.3, speed: 2, intensity: 2.5 };
-      case 'creating': return { color: '#10b981', distort: 0.8, speed: 8, intensity: 4 };
-      case 'error': return { color: '#FF3B3B', distort: 1.0, speed: 10, intensity: 5 };
-      default: return { color: '#00ffb3', distort: 0.2, speed: 1.5, intensity: 2 };
+      case 'listening': return { color: '#00ffb3', distort: 0.4, speed: 4, intensity: 2.5, activity: 0.5 };
+      case 'thinking': return { color: '#7B61FF', distort: 0.6, speed: 6, intensity: 3, activity: 0.9 };
+      case 'speaking': return { color: '#FFD700', distort: 0.3, speed: 2, intensity: 2.5, activity: 0.6 };
+      case 'creating': return { color: '#10b981', distort: 0.8, speed: 8, intensity: 4, activity: 1.0 };
+      case 'error': return { color: '#FF3B3B', distort: 1.0, speed: 10, intensity: 5, activity: 0.2 };
+      default: return { color: '#00ffb3', distort: 0.2, speed: 1.5, intensity: 2, activity: 0.15 };
     }
   }, [state]);
+
+  // The shader core: green flowing bands + fresnel rim, opaque. A plain
+  // ShaderMaterial writes raw values (no tone-mapping wash), so the
+  // authored green is the green the user sees.
+  const coreMaterial = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        vertexShader: AGENT_CORE_VERTEX_SHADER,
+        fragmentShader: AGENT_CORE_FRAGMENT_SHADER,
+        uniforms: {
+          uTime: { value: 0 },
+          uActivity: { value: stateConfig.activity },
+        },
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
 
   const particleCount = performanceTier === 'low' ? 300 : 1000;
   const positions = useMemo(() => {
@@ -43,17 +138,20 @@ export const AgentCore: React.FC<AgentCoreProps> = ({
     for (let i = 0; i < particleCount; i++) {
         const phi = Math.acos(-1 + (2 * i) / particleCount);
         const theta = Math.sqrt(particleCount * Math.PI) * phi;
-        const radius = 1.25 + Math.random() * 0.25;
+        const radius = agentCoreParticleRadius(size, Math.random());
         pos[i * 3] = radius * Math.cos(theta) * Math.sin(phi);
         pos[i * 3 + 1] = radius * Math.sin(theta) * Math.sin(phi);
         pos[i * 3 + 2] = radius * Math.cos(phi);
     }
     return pos;
-  }, [particleCount]);
+  }, [particleCount, size]);
 
   useFrame((threeState) => {
     const t = threeState.clock.getElapsedTime();
-    
+
+    if (coreMaterial.uniforms.uTime) coreMaterial.uniforms.uTime.value = t;
+    if (coreMaterial.uniforms.uActivity) coreMaterial.uniforms.uActivity.value = stateConfig.activity;
+
     if (coreRef.current) {
         coreRef.current.rotation.y += 0.005;
         if (state === 'thinking') coreRef.current.rotation.y += 0.015;
@@ -74,10 +172,20 @@ export const AgentCore: React.FC<AgentCoreProps> = ({
         const pulse = 1 + Math.sin(t * (state === 'speaking' ? 8 : 2.5) + Math.PI / 4) * 0.08;
         atmosphereRef.current.scale.setScalar(size * 1.35 * pulse);
     }
+
+    // Lattice shells counter-rotate so the structure reads as a
+    // moving lattice, not a static cage.
+    if (shellRef.current) shellRef.current.rotation.y += 0.004;
+    if (shell2Ref.current) {
+        shell2Ref.current.rotation.y -= 0.003;
+        shell2Ref.current.rotation.x += 0.0015;
+    }
+    if (ring1Ref.current) ring1Ref.current.rotation.z += 0.006;
+    if (ring2Ref.current) ring2Ref.current.rotation.z -= 0.005;
   });
 
   return (
-    <group 
+    <group
       ref={coreRef}
       onClick={(e) => {
         e.stopPropagation();
@@ -98,34 +206,67 @@ export const AgentCore: React.FC<AgentCoreProps> = ({
         <meshBasicMaterial
           color={stateConfig.color}
           transparent
-          opacity={0.25}
+          opacity={0.45}
           blending={THREE.AdditiveBlending}
           depthWrite={false}
         />
       </mesh>
 
-      {/* 2. Central Solid Self-Illuminating Core Nucleus (Opaque, guaranteed bright color rendering) */}
+      {/* 2. Central core: structured green shader, NOT a flat basic
+          material. Flowing bands + fresnel rim + pulse. Opaque. */}
       <mesh ref={meshRef}>
-        <sphereGeometry args={[size, 32, 32]} />
-        <meshBasicMaterial
-          color={stateConfig.color}
-          transparent={false}
-        />
+        <sphereGeometry args={[size, 48, 48]} />
+        <primitive object={coreMaterial} attach="material" />
       </mesh>
 
-      {/* 3. Outer Crystalline Holographic Wireframe Shell */}
-      <mesh>
+      {/* 3. Outer Crystalline Holographic Wireframe Shells — two
+          counter-rotating lattice layers, bright enough to read. */}
+      <mesh ref={shellRef}>
         <icosahedronGeometry args={[size * 1.22, 2]} />
         <meshBasicMaterial
           color={stateConfig.color}
           wireframe={true}
           transparent
-          opacity={0.35}
+          opacity={0.55}
+          blending={THREE.AdditiveBlending}
+        />
+      </mesh>
+      <mesh ref={shell2Ref}>
+        <icosahedronGeometry args={[size * 1.48, 1]} />
+        <meshBasicMaterial
+          color={stateConfig.color}
+          wireframe={true}
+          transparent
+          opacity={0.22}
           blending={THREE.AdditiveBlending}
         />
       </mesh>
 
-      {/* 4. Particle Cloud / Lattice */}
+      {/* 3b. Stream rings — tilted additive orbits, the visible
+          "streams" circling the core. */}
+      <mesh ref={ring1Ref} rotation={[Math.PI / 2.6, 0.4, 0]}>
+        <torusGeometry args={[size * 1.62, size * 0.022, 8, 96]} />
+        <meshBasicMaterial
+          color="#00ff88"
+          transparent
+          opacity={0.8}
+          blending={THREE.AdditiveBlending}
+          depthWrite={false}
+        />
+      </mesh>
+      <mesh ref={ring2Ref} rotation={[Math.PI / 1.8, -0.5, 0.3]}>
+        <torusGeometry args={[size * 1.78, size * 0.016, 8, 96]} />
+        <meshBasicMaterial
+          color="#00ffb3"
+          transparent
+          opacity={0.55}
+          blending={THREE.AdditiveBlending}
+          depthWrite={false}
+        />
+      </mesh>
+
+      {/* 4. Particle Cloud / Lattice — orbits OUTSIDE the core surface
+          (see agentCoreParticleRadius). Previously buried inside it. */}
       <points ref={particlesRef}>
         <bufferGeometry>
           <bufferAttribute
@@ -147,10 +288,10 @@ export const AgentCore: React.FC<AgentCoreProps> = ({
       </points>
 
       {/* Internal High-Intensity Point Light to illuminate external nodes */}
-      <pointLight 
-        intensity={stateConfig.intensity * 8.0} 
-        distance={20} 
-        color={stateConfig.color} 
+      <pointLight
+        intensity={stateConfig.intensity * 8.0}
+        distance={20}
+        color={stateConfig.color}
       />
     </group>
   );
