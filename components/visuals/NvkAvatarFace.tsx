@@ -1,26 +1,26 @@
 /**
  * NVK avatar face (Dec 8, 2026 — the avatar IS the face of NVK OS).
  *
- * The NVK avatar is the AI body's face. It sits in the middle of the
- * glowing green core — face + body read as one living AI, not a
- * black hole.
+ * ACTIVE AVATAR (approved Dec 8, 2026): the armor redo — black armor,
+ * green glow lines, gold chest plate, dark red cape, sleek metal
+ * headphones. The face is the armor STILL image
+ * (public/avatar/nvk-avatar.webp). No armor videos exist yet, so the
+ * presence is still-only: every mode wears the same still image.
  *
- * CURRENT AVATAR (approved Dec 8, 2026): chibi armored robot — large
- * circular light-blue face with black NVK text, oversized black /
- * light-blue headphones, black armored bodysuit with glowing cyan /
- * green lines, gold chest plate, tattered black cape with red
- * interior. NO knitting, NO fluffy hood, NO mittens, NO knitted
- * boots. Still image only (nvk-avatar.webp).
+ * VIDEO SLOTS (for when armor videos exist): the `mode` prop and
+ * `avatarModeForOrbState` below already map live orb states to
+ * idle/working/still — that mapping IS the slot. When armor idle and
+ * working video files land in public/avatar/, re-add the muted,
+ * looping, inline video elements here (idle under working, fading in
+ * only once they can play, hidden on error exactly like the old
+ * ones were) and the modes light up with no other change. Until
+ * then, nothing here references any video file, and nothing can
+ * show the old avatar — the old files are gone.
  *
- *   mode 'idle'    → still image (no idle video exists yet)
- *   mode 'working' → still image (no working video exists yet)
- *   mode 'still'   → still image
- *
- * The old knitted working/idle mp4s were DELETED Dec 8, 2026 —
- * avatar.get confirms video_available=false for the new avatar, so
- * no video variants exist. Do NOT re-add any old knitted mp4s.
- * When new working/idle videos are made for THIS armor look, the
- * video layer can come back; until then every mode wears the still.
+ * The still image hides the whole face if it cannot load (see
+ * stillFailed): a broken-image icon over the glowing core would be
+ * worse than no face. The orb glow behind it still reads as one
+ * living AI.
  *
  * Asset paths go through import.meta.env.BASE_URL: the live site is
  * served from /NVK-AI-OS/, so a bare /avatar/... path would 404.
@@ -75,29 +75,33 @@ interface NvkAvatarFaceProps {
 export function NvkAvatarFace({ mode, size = 'stage' }: NvkAvatarFaceProps) {
   const [stillFailed, setStillFailed] = useState(false);
 
+  // Dec 8, 2026: if the still image itself cannot load (media files
+  // not deployed yet), hide the whole face — a broken-image icon over
+  // the glowing core would be worse than no face. The orb glow behind
+  // it still reads as one living AI.
+  if (stillFailed) return null;
+
   const sizeCls =
     size === 'compact'
       ? 'w-[76px] h-[76px]'
       : 'w-[min(38vmin,220px)] h-[min(38vmin,220px)]';
 
-  // Dec 8, 2026: if the still image itself cannot load (media files
-  // not deployed yet), hide the whole face — a broken-image icon over
-  // the glowing core would be worse than no face. The orb glow behind
-  // it still reads as one living AI.
-  // Mode is kept in the API (callers map orb state to it) but every
-  // mode currently wears the same still image — no videos exist for
-  // the new armor avatar yet.
-  void mode;
-  if (stillFailed) return null;
+  // The mode still drives the face: while work runs the green ring
+  // burns brighter; at rest it settles. The still image is the face
+  // in every mode until armor videos exist.
+  const glow =
+    mode === 'working'
+      ? '0 0 54px rgba(16,185,129,0.75), 0 0 110px rgba(0,255,179,0.4)'
+      : '0 0 42px rgba(16,185,129,0.55), 0 0 90px rgba(0,255,179,0.25)';
 
   return (
     <div
       className={`relative ${sizeCls} rounded-full overflow-hidden pointer-events-none select-none`}
-      style={{ boxShadow: '0 0 42px rgba(16,185,129,0.55), 0 0 90px rgba(0,255,179,0.25)' }}
+      style={{ boxShadow: glow }}
       role="img"
       aria-label="NVK — your AI"
     >
-      {/* Still image: the face. Always mounted; the only layer until new videos exist. */}
+      {/* Armor still: the face, in every mode, until armor videos exist. */}
       <img
         src={AVATAR_STILL}
         alt="NVK"
