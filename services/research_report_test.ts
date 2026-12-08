@@ -14,7 +14,7 @@
  * Run: npx tsx services/research_report_test.ts
  * (also wired into `npm test`.)
  */
-import { runResearchReport } from './researchReport';
+import { runResearchReport, extractSearchQuery, significantTerms, isRelevant } from './researchReport';
 import { documentStore } from './DocumentStore';
 import { intentEngine } from '../src/nvk/intent/IntentEngine';
 import { planner } from '../src/nvk/planning/Planner';
@@ -39,7 +39,7 @@ const SEARCH_RESULTS = [
   {
     title: 'E-bike battery basics',
     url: 'https://example.com/ebike-battery',
-    snippet: 'A 500Wh battery is the common commuter size in 2026.',
+    snippet: 'A 500Wh battery gives an electric bike a 40-mile range.',
     source: 'Example',
   },
 ];
@@ -101,7 +101,7 @@ try {
 } catch (e) {
   threw = String((e as Error)?.message || e);
 }
-check('zero sources throws instead of writing a fake report', threw.includes('RESEARCH_NO_SOURCES'), threw);
+check('zero sources throws instead of writing a fake report', threw.includes('RESEARCH_NO_RELEVANT_SOURCES'), threw);
 
 // 4 — intent routing.
 check(
@@ -116,6 +116,136 @@ const plan = planner.createPlan('test-plan', intentEngine.classify('research ele
 check(
   'planner maps research_report to the research.report capability',
   plan.nodes.length === 1 && plan.nodes[0].capability === 'research.report',
+);
+
+// 5 — ROUND 4: relevance. The live failure (Dec 8): the full raw
+// sentence was searched verbatim, Wikipedia matched any single word,
+// and the top 8 were taken with no relevance check — the doc cited
+// Texas (general), the ISS, Solar power in India, a space-research
+// timeline and NASA for "commercial solar in Texas".
+check(
+  'query extraction strips the imperative sentence to its subject',
+  extractSearchQuery('Research commercial solar in Texas and create a supporting document') === 'commercial solar in Texas',
+);
+check(
+  'query extraction strips report framing, keeps the subject',
+  extractSearchQuery('research electric bikes and write me a report') === 'electric bikes' &&
+    extractSearchQuery('commercial solar in Texas') === 'commercial solar in Texas' &&
+    extractSearchQuery('Research residential heat pumps in cold climates and create a supporting document') ===
+      'residential heat pumps in cold climates',
+);
+check(
+  'significant terms drop stopwords',
+  JSON.stringify(significantTerms('commercial solar in Texas')) === JSON.stringify(['commercial', 'solar', 'texas']),
+);
+const texasTerms = significantTerms('commercial solar in Texas');
+check(
+  'single-term matches are off-topic (the exact live failure)',
+  !isRelevant({ title: 'International Space Station', url: 'https://example.com/iss', snippet: 'The station uses solar arrays.', source: 'Example' }, texasTerms) &&
+    !isRelevant({ title: 'Solar power in India', url: 'https://example.com/india', snippet: 'India is expanding solar power capacity.', source: 'Example' }, texasTerms) &&
+    !isRelevant({ title: 'Texas', url: 'https://example.com/texas', snippet: 'Texas is a state in the South Central United States.', source: 'Example' }, texasTerms),
+);
+check(
+  'two-term matches are on-topic',
+  isRelevant({ title: 'Solar power in Texas', url: 'https://example.com/tx', snippet: 'Texas is a leader in commercial solar power generation.', source: 'Example' }, texasTerms) &&
+    isRelevant({ title: 'Big Star Solar Project', url: 'https://example.com/bigstar', snippet: 'The Big Star Solar Project is a photovoltaic plant in Texas.', source: 'Example' }, texasTerms),
+);
+
+const MIXED_RESULTS = [
+  { title: 'Solar power in Texas', url: 'https://example.com/tx-solar', snippet: 'Texas is a leader in commercial solar power generation.', source: 'Example' },
+  { title: 'Big Star Solar Project', url: 'https://example.com/bigstar', snippet: 'The Big Star Solar Project is a photovoltaic plant in Texas.', source: 'Example' },
+  { title: 'Solar power in the United States', url: 'https://example.com/us-solar', snippet: 'Solar power includes commercial generation across the United States.', source: 'Example' },
+  { title: 'International Space Station', url: 'https://example.com/iss', snippet: 'The station uses solar arrays for power.', source: 'Example' },
+  { title: 'Solar power in India', url: 'https://example.com/india', snippet: 'India is expanding solar power capacity.', source: 'Example' },
+  { title: 'Texas', url: 'https://example.com/texas', snippet: 'Texas is a state in the South Central United States.', source: 'Example' },
+];
+const mixedSearch = async () => ({ results: MIXED_RESULTS, sourcesUsed: ['Wikipedia'] });
+const mixed = await runResearchReport('Research commercial solar in Texas and create a supporting document', {
+  searchFn: mixedSearch,
+  fetchImpl: gatewayFetch('### Texas solar\n\nCommercial solar in Texas is growing fast.'),
+});
+check(
+  'off-topic sources are dropped from the report (no ISS / India / general Texas)',
+  mixed.sources.length === 3 &&
+    mixed.sources.every((s) => !/International Space Station|Solar power in India|^Texas$/.test(s.title)),
+  `sources: ${mixed.sources.map((s) => s.title).join(' | ')}`,
+);
+check(
+  'report records the dropped off-topic count',
+  mixed.steps[0].detail.includes('3 off-topic result(s) dropped'),
+  mixed.steps[0].detail,
+);
+const mixedDoc = await documentStore.getDocument(mixed.documentId);
+check(
+  'report document never mentions the dropped off-topic sources',
+  !!mixedDoc && !mixedDoc.content.includes('International Space Station') && !mixedDoc.content.includes('Solar power in India'),
+);
+
+// Re-query: primary query returns too few on-topic results, the
+// refined query (leading modifier dropped) supplies the rest.
+const branchingSearch = async (query: string) => {
+  const q = query.toLowerCase();
+  if (q === 'commercial ev charging in california') {
+    return {
+      results: [
+        { title: 'Greenlane EV charging corridor', url: 'https://example.com/greenlane', snippet: 'Greenlane is building EV charging corridors for commercial trucks in California.', source: 'Example' },
+        { title: 'International Space Station', url: 'https://example.com/iss', snippet: 'The station uses solar arrays for power.', source: 'Example' },
+      ],
+      sourcesUsed: ['Wikipedia'],
+    };
+  }
+  if (q === 'ev charging california') {
+    return {
+      results: [
+        { title: 'ChargePoint', url: 'https://example.com/chargepoint', snippet: 'ChargePoint operates EV charging stations across California for commercial fleets.', source: 'Example' },
+        { title: 'Combined Charging System', url: 'https://example.com/ccs', snippet: 'The Combined Charging System is a standard for EV charging connectors.', source: 'Example' },
+        { title: 'Electric vehicle charging infrastructure', url: 'https://example.com/ev-infra', snippet: 'Charging infrastructure for electric vehicles is expanding in California.', source: 'Example' },
+      ],
+      sourcesUsed: ['Wikipedia'],
+    };
+  }
+  return { results: [], sourcesUsed: [] };
+};
+const evReport = await runResearchReport('Research commercial EV charging in California and create a supporting document', {
+  searchFn: branchingSearch,
+  fetchImpl: gatewayFetch('### EV charging\n\nCommercial EV charging in California is expanding.'),
+});
+check(
+  're-query supplies on-topic sources when the primary query is thin',
+  evReport.sources.length >= 3 && evReport.steps[0].detail.includes('refined search "ev charging california" used'),
+  `sources: ${evReport.sources.map((s) => s.title).join(' | ')}`,
+);
+
+// Zero relevant sources: honest failure, no off-topic document.
+let threwRelevant = '';
+try {
+  await runResearchReport('commercial solar in Texas', {
+    searchFn: async () => ({
+      results: [
+        { title: 'International Space Station', url: 'https://example.com/iss', snippet: 'The station uses solar arrays.', source: 'Example' },
+        { title: 'Solar power in India', url: 'https://example.com/india', snippet: 'India is expanding solar capacity.', source: 'Example' },
+      ],
+      sourcesUsed: ['Wikipedia'],
+    }),
+    fetchImpl: gatewayFetch('x'),
+  });
+} catch (e) {
+  threwRelevant = String((e as Error)?.message || e);
+}
+check('zero on-topic sources throws instead of writing an off-topic report', threwRelevant.includes('RESEARCH_NO_RELEVANT_SOURCES'), threwRelevant);
+
+// Re-running the same topic UPDATES the document instead of creating
+// a duplicate .md entry (live round 3 found two same-named entries).
+const dupGateway1 = gatewayFetch('### Texas v1\n\nFirst version of the Texas solar brief.');
+const dupGateway2 = gatewayFetch('### Texas v2\n\nSecond version of the Texas solar brief.');
+const dup1 = await runResearchReport('commercial solar in Texas', { searchFn: mixedSearch, fetchImpl: dupGateway1 });
+const dup2 = await runResearchReport('commercial solar in Texas', { searchFn: mixedSearch, fetchImpl: dupGateway2 });
+check('re-run returns the same document id (update, not duplicate)', dup1.documentId === dup2.documentId, `${dup1.documentId} vs ${dup2.documentId}`);
+const dupDocs = (await documentStore.listDocuments()).filter((d) => d.title === dup1.title);
+check('exactly one document with that title exists after a re-run', dupDocs.length === 1, `found ${dupDocs.length}`);
+check(
+  're-run content is the updated version',
+  dupDocs.length === 1 && dupDocs[0].content.includes('Second version of the Texas solar brief.'),
 );
 
 if (failures > 0) {

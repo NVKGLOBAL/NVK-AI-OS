@@ -27,6 +27,31 @@
  * No canned text is ever presented as research: the report's sources
  * section lists exactly what step 1 returned, and the analysis engine
  * (gateway tier/model, or extractive fallback) is named in the report.
+ *
+ * ROUND 4 (Dec 8, 2026) — relevance. The pipeline worked end to end
+ * live, but the CONTENT was off-topic: "Research commercial solar in
+ * Texas and create a supporting document" produced a doc admitting
+ * "No Direct Information on Texas Commercial Solar", citing Texas
+ * (general), International Space Station, Solar power in India, a
+ * space-research timeline, and NASA. Root cause, proven against the
+ * live Wikipedia API:
+ *   (a) the topic passed to the search was the FULL raw user sentence
+ *       (IntentEngine sets objective = prompt; the Planner passes it
+ *       through as topic). Wikipedia full-text search matches ANY
+ *       word, so "research" matched space-research timelines, "solar"
+ *       matched the ISS, and "document"/"create"/"supporting" added
+ *       noise. DDG Instant Answer returns empty for such queries, so
+ *       Wikipedia was the only source.
+ *   (b) the gather step took the top 8 results verbatim with NO
+ *       relevance check, and the gateway prompt said "use ONLY the
+ *       sources below" — so it faithfully summarized off-topic sources.
+ * Fix: extract a clean search query from the imperative sentence,
+ * score every gathered result against the query's significant terms
+ * (title weighted over snippet, plural-insensitive), drop off-topic
+ * results, and re-query once with a refined query when too few
+ * relevant sources remain. Zero relevant sources = an honest failure,
+ * never an off-topic report. Re-running the same topic UPDATES the
+ * existing document instead of creating a duplicate .md entry.
  */
 
 import { searchWeb, type WebSearchResult } from '../lib/webSearch';
@@ -67,6 +92,137 @@ export interface ResearchReportOptions {
 }
 
 const MAX_SOURCES = 8;
+/** A report needs at least this many on-topic sources before we stop. */
+const MIN_RELEVANT_SOURCES = 3;
+
+const STOPWORDS = new Set([
+  'a', 'an', 'the', 'in', 'on', 'at', 'of', 'for', 'and', 'or', 'to', 'from',
+  'with', 'by', 'about', 'into', 'over', 'per', 'vs', 'is', 'are', 'was',
+  'were', 'be', 'as', 'how', 'what', 'why', 'when', 'where', 'which', 'who',
+  'do', 'does', 'did', 'can', 'could', 'should', 'would', 'it', 'its',
+  'this', 'that', 'these', 'those', 'than', 'then', 'so', 'such', 'more',
+  'most', 'other', 'some', 'any', 'no', 'not', 'all', 'each', 'every',
+  'both', 'between', 'among', 'through', 'after', 'before', 'during',
+  'under', 'above', 'below', 'up', 'down', 'out', 'off', 'again', 'further',
+  'once', 'here', 'there', 'new', 'best', 'top',
+]);
+
+/**
+ * Turn a raw user request into a clean search query. The runtime hands
+ * us the full imperative sentence ("Research commercial solar in Texas
+ * and create a supporting document") — searching that verbatim lets
+ * Wikipedia match the command words ("research", "document") and
+ * returns off-topic hits. Strip the research verb up front and cut
+ * any report/document framing off the end, leaving the subject.
+ * Returns the original topic unchanged when stripping would leave
+ * less than two characters (never search an empty query).
+ */
+export function extractSearchQuery(topic: string): string {
+  let q = (topic || '').trim();
+  // "create a document about X" / "write a report on X" — keep X.
+  q = q.replace(
+    /^(please\s+)?(create|write|make|produce|generate|prepare)\s+(a\s+)?(supporting\s+)?(document|report|brief|summary|memo|dossier|write[- ]?up)\s+(about|on|for)\s+/i,
+    '',
+  );
+  // Leading research verb: "research X", "look into X", "search for X".
+  q = q.replace(
+    /^(please\s+)?(research|look\s+into|find\s+out\s+about|search\s+(for\s+)?|tell\s+me\s+about|investigate|explore|read\s+up\s+on)\s+/i,
+    '',
+  );
+  // Trailing report/document framing: "X and create a supporting
+  // document", "X and write me a report", "X, write a summary".
+  q = q.replace(/\s+and\s+(create|write|make|produce|generate|prepare)\b.*$/i, '');
+  q = q.replace(
+    /\b(create|write|make|produce|generate|prepare)\s+(a\s+)?(supporting\s+)?(document|report|brief|summary|memo|dossier|write[- ]?up)\b.*$/i,
+    '',
+  );
+  q = q.replace(/\s+and\s+(give|send|show)\s+me\b.*$/i, '');
+  q = q.replace(/[?.!,;:]+$/g, '').trim().replace(/\s+/g, ' ');
+  return q.length >= 2 ? q : (topic || '').trim();
+}
+
+/** The load-bearing words of a query: lowercase tokens, no stopwords. */
+export function significantTerms(query: string): string[] {
+  const words = query
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, ' ')
+    .split(/[\s-]+/)
+    .filter(Boolean);
+  const out: string[] = [];
+  for (const w of words) {
+    if (w.length < 2 || STOPWORDS.has(w)) continue;
+    if (!out.includes(w)) out.push(w);
+  }
+  return out;
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Plural-insensitive whole-word match: "pump" matches "pumps" and
+ * "pumps" matches "pump", but "ev" never matches "electric" and
+ * "solar" never matches "solar-powered" as a bare word (the hyphen
+ * boundary counts, which is what we want for hyphenated compounds).
+ */
+function termMatches(haystack: string, term: string): boolean {
+  const base = term.replace(/s$/, '');
+  const pattern = new RegExp(`(^|[^a-z0-9])${escapeRegExp(base)}s?([^a-z0-9]|$)`);
+  return pattern.test(haystack);
+}
+
+export interface RelevanceScore {
+  /** Weighted: a title hit counts 2, a snippet hit counts 1. */
+  score: number;
+  /** Distinct query terms found in title and/or snippet. */
+  matched: string[];
+}
+
+/** Score one gathered result against the query's significant terms. */
+export function scoreResultRelevance(result: WebSearchResult, terms: string[]): RelevanceScore {
+  if (terms.length === 0) return { score: 0, matched: [] };
+  const title = ` ${(result.title || '').toLowerCase()} `;
+  const snippet = ` ${(result.snippet || '').toLowerCase()} `;
+  const matched: string[] = [];
+  let score = 0;
+  for (const t of terms) {
+    const inTitle = termMatches(title, t);
+    const inSnippet = termMatches(snippet, t);
+    if (inTitle || inSnippet) {
+      matched.push(t);
+      if (inTitle) score += 2;
+      if (inSnippet) score += 1;
+    }
+  }
+  return { score, matched };
+}
+
+/**
+ * A result is on-topic when at least two distinct query terms show up
+ * in its title/snippet. A single-term query cannot be filtered this
+ * way, so everything passes (the search itself is the filter then).
+ * One-term matches are exactly how the live failure happened: the ISS
+ * matched only "solar", "Solar power in India" only "solar", the
+ * general "Texas" article only "texas" — all dropped by this rule.
+ */
+export function isRelevant(result: WebSearchResult, terms: string[]): boolean {
+  if (terms.length <= 1) return true;
+  return scoreResultRelevance(result, terms).matched.length >= 2;
+}
+
+/** Split gathered results into on-topic and off-topic, keeping order. */
+export function filterRelevant(
+  results: WebSearchResult[],
+  terms: string[],
+): { kept: WebSearchResult[]; dropped: WebSearchResult[] } {
+  const kept: WebSearchResult[] = [];
+  const dropped: WebSearchResult[] = [];
+  for (const r of results) {
+    (isRelevant(r, terms) ? kept : dropped).push(r);
+  }
+  return { kept, dropped };
+}
 
 function sourcesSection(results: WebSearchResult[]): string {
   return results
@@ -123,30 +279,76 @@ export async function runResearchReport(
   const startedAt = Date.now();
 
   // ——— Step 1: GATHER ———
-  const outcome = await searchFn(q);
-  const results = outcome.results.slice(0, MAX_SOURCES);
+  // Search the SUBJECT, not the raw imperative sentence (see the
+  // round-4 note at the top of this file).
+  const searchQuery = extractSearchQuery(q);
+  const terms = significantTerms(searchQuery);
+  const outcome = await searchFn(searchQuery);
+  const gathered: WebSearchResult[] = [...outcome.results];
+  const sourcesUsed = [...outcome.sourcesUsed];
+  let { kept, dropped } = filterRelevant(gathered, terms);
+  let refinedQuery: string | null = null;
+  // Too few on-topic sources? Re-query once, dropping the leading
+  // modifier term ("commercial solar in Texas" -> "solar in Texas"):
+  // Wikipedia's best hits for the narrower query are usually the
+  // exact topical articles ("Solar power in Texas"). Merge, dedupe
+  // by URL, and filter again.
+  if (kept.length < MIN_RELEVANT_SOURCES && terms.length > 2) {
+    refinedQuery = terms.slice(1).join(' ');
+    const second = await searchFn(refinedQuery);
+    const seen = new Set(gathered.map((r) => r.url));
+    for (const r of second.results) {
+      if (seen.has(r.url)) continue;
+      seen.add(r.url);
+      gathered.push(r);
+    }
+    for (const s of second.sourcesUsed) {
+      if (!sourcesUsed.includes(s)) sourcesUsed.push(s);
+    }
+    ({ kept, dropped } = filterRelevant(gathered, terms));
+  }
+  const results = kept.slice(0, MAX_SOURCES);
   if (results.length === 0) {
-    steps.push({ name: 'gather', status: 'failed', detail: 'no web results found for this topic' });
+    steps.push({
+      name: 'gather',
+      status: 'failed',
+      detail:
+        `searched "${searchQuery}"${refinedQuery ? ` and "${refinedQuery}"` : ''} — ` +
+        `${gathered.length} result(s) found, none on-topic for "${searchQuery}"`,
+    });
     throw new Error(
-      `RESEARCH_NO_SOURCES: the web search returned no results for "${q}" — no report was written from nothing.`,
+      `RESEARCH_NO_RELEVANT_SOURCES: the web search for "${searchQuery}" returned ` +
+        `${gathered.length} result(s) but none were on-topic — no report was written from off-topic sources.`,
     );
   }
   steps.push({
     name: 'gather',
     status: 'done',
-    detail: `${results.length} source(s) from ${outcome.sourcesUsed.join(', ') || 'web search'}`,
+    detail:
+      `${results.length} on-topic source(s) for "${searchQuery}" from ${sourcesUsed.join(', ') || 'web search'}` +
+      (dropped.length > 0 ? ` — ${dropped.length} off-topic result(s) dropped` : '') +
+      (refinedQuery ? ` (refined search "${refinedQuery}" used)` : ''),
   });
   evidence.push({
     type: 'web_response',
     timestamp: Date.now(),
     reference: results[0].url,
-    metadata: { query: q, sourceCount: results.length, sourcesUsed: outcome.sourcesUsed },
+    metadata: {
+      query: searchQuery,
+      refinedQuery,
+      sourceCount: results.length,
+      droppedOffTopic: dropped.length,
+      sourcesUsed,
+    },
   });
 
   // ——— Step 2: ANALYZE ———
+  // Only the ON-TOPIC sources are passed to the gateway — the live
+  // failure was the gateway faithfully summarizing off-topic ones.
   const analysisPrompt =
     `You are writing a short research brief. Use ONLY the sources below — do not add facts from elsewhere, and do not invent numbers, dates, or quotes. ` +
-    `Write 3-5 key findings, each 1-2 sentences, as Markdown (### headings, short paragraphs). If the sources disagree, say so.\n\n` +
+    `Write 3-5 key findings, each 1-2 sentences, as Markdown (### headings, short paragraphs). If the sources disagree, say so. ` +
+    `Only use findings the sources actually support about this topic. If the sources do not cover an aspect of the topic, say that in one sentence — do not pad with facts about unrelated subjects.\n\n` +
     `Topic: ${q}\n\nSources:\n${sourcesSection(results)}\n\n` +
     results.map((r, i) => `Source ${i + 1} (${r.title}): ${r.snippet}`).join('\n');
   let findings = '';
@@ -180,13 +382,25 @@ export async function runResearchReport(
     engine === 'codexa-gateway'
       ? `Analysis: CODEXA cloud gateway (free tier)${tier ? `, tier ${tier}` : ''}${model ? `, model ${model}` : ''}. Findings are grounded in the sources below.`
       : 'Analysis: extractive fallback — the cloud gateway was unavailable, so the findings below are the gathered source snippets themselves. Nothing was added.';
+  const relevanceNote =
+    `Relevance: ${results.length} of ${gathered.length} gathered source(s) were on-topic for "${searchQuery}"` +
+    (dropped.length > 0 ? `; ${dropped.length} off-topic result(s) dropped` : '') +
+    (refinedQuery ? ` (refined search "${refinedQuery}" used)` : '') +
+    '.';
   const content =
     `# ${title}\n\n` +
-    `Researched ${new Date(startedAt).toISOString().slice(0, 10)} · ${results.length} source(s) · ${steps.length} steps (gather → analyze → write).\n\n` +
+    `Researched ${new Date(startedAt).toISOString().slice(0, 10)} · ${results.length} source(s) · 3 steps (gather → analyze → write).\n\n` +
     `> ${engineNote}\n\n` +
+    `> ${relevanceNote}\n\n` +
     `## Key findings\n\n${findings}\n\n` +
     `## Sources\n\n${sourcesSection(results)}\n`;
-  const doc = await documentStore.createDocument({ title, content });
+  // Re-running the same topic UPDATES the existing document instead of
+  // creating a duplicate .md entry (live round 3 found two same-named
+  // entries, 2.1 KB and 2.54 KB).
+  const existing = await documentStore.getDocumentByTitle(title);
+  const doc = existing
+    ? await documentStore.updateDocument(existing.id, { content })
+    : await documentStore.createDocument({ title, content });
   // Verify the write by reading it back — a document that cannot be
   // read back is a failed step, not a success.
   const readBack = await documentStore.getDocument(doc.id);
@@ -194,7 +408,11 @@ export async function runResearchReport(
     steps.push({ name: 'write', status: 'failed', detail: 'document could not be read back after writing' });
     throw new Error('RESEARCH_WRITE_FAILED: the report was written but could not be read back — not counted as done.');
   }
-  steps.push({ name: 'write', status: 'done', detail: `document ${doc.id} saved and read back` });
+  steps.push({
+    name: 'write',
+    status: 'done',
+    detail: `document ${doc.id} saved and read back${existing ? ' (updated existing document, no duplicate)' : ''}`,
+  });
   evidence.push({
     type: 'file_created',
     timestamp: Date.now(),
@@ -212,7 +430,7 @@ export async function runResearchReport(
     tier,
     model,
     message:
-      `Researched "${q}" in 3 steps — gathered ${results.length} source(s), ` +
+      `Researched "${q}" in 3 steps — gathered ${results.length} on-topic source(s), ` +
       `${engine === 'codexa-gateway' ? 'analyzed them with the CODEXA gateway' : 'used the gathered snippets directly (gateway was unavailable)'}, ` +
       `and wrote "${title}". Open the Document Workspace to read or download it.`,
     evidence,

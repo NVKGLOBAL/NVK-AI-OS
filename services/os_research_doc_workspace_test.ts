@@ -59,7 +59,7 @@ const SEARCH_RESULTS = [
   {
     title: 'Solar power in the United States',
     url: 'https://example.com/us-solar',
-    snippet: 'Utility-scale solar is the fastest-growing US power source.',
+    snippet: 'Utility-scale commercial solar is the fastest-growing power source in Texas.',
     source: 'Example',
   },
 ];
