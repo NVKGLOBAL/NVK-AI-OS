@@ -55,6 +55,7 @@ import { evaluateMathExpression } from '../../../lib/mathEvaluator';
 import { searchWeb } from '../../../lib/webSearch';
 import { generateImage, resolveDisplayUrl } from '../../../lib/imageGeneration';
 import { buildApp, readCloudEnabled } from '../../../services/appBuilder';
+import { runResearchReport } from '../../../services/researchReport';
 import { documentStore } from '../../../services/DocumentStore';
 import { runReasoningAnalysis, isReasoningLLMConnected } from '../../../lib/reasoning/reasoningService';
 import type {
@@ -1235,6 +1236,58 @@ unifiedCapabilityRegistry.register(
       const stored = await documentStore.getDocument(result.artifactId);
       return stored !== undefined;
     }
+  },
+  true
+);
+
+// B10. Multi-step research report (Dec 8, 2026 — Failure 3). One
+// request runs three real steps — gather (live web search), analyze
+// (CODEXA gateway synthesis, extractive fallback when the gateway is
+// down), write (a real persisted document) — and returns the document
+// id. A failure in any step throws honestly instead of producing a
+// fake report: zero sources means no report at all, and a document
+// that cannot be read back is not counted as done.
+unifiedCapabilityRegistry.register(
+  {
+    id: 'research.report',
+    name: 'Research Report',
+    description:
+      'Research a topic in three steps (gather → analyze → write) and produce a real supporting document with cited sources',
+    category: 'creation',
+    available: true,
+    executor: 'researchReport.runResearchReport',
+    requiresPermission: false,
+    requiresConfirmation: false,
+    verificationMethod: 'artifact_existence_check',
+    execute: async (input) => {
+      const topic = ((input?.topic || input?.objective || '') as string).trim();
+      const report = await runResearchReport(topic);
+      artifactRegistry.createArtifact({
+        id: report.documentId,
+        title: report.title,
+        type: 'document',
+        createdAt: new Date().toISOString(),
+        taskId: 'current',
+        status: 'created',
+        content: (await documentStore.getDocument(report.documentId))?.content ?? '',
+      });
+      nvkEventBus.publish({ type: 'artifact.created', artifactId: report.documentId });
+      return {
+        artifactId: report.documentId,
+        documentId: report.documentId,
+        steps: report.steps,
+        sources: report.sources,
+        analysisEngine: report.analysisEngine,
+        message: report.message,
+        evidence: report.evidence,
+        verified: true,
+      };
+    },
+    verify: async (input, result) => {
+      if (!result || !result.artifactId) return false;
+      const stored = await documentStore.getDocument(result.artifactId);
+      return stored !== undefined && Array.isArray(result.steps) && result.steps.length === 3;
+    },
   },
   true
 );

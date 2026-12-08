@@ -143,9 +143,16 @@ export function buildGatewayPrompt(request: string): string {
     `- ONE file. Inline CSS in <style> and JavaScript in <script> only — no external scripts, styles, fonts, or images.\n` +
     `- Start with <!DOCTYPE html> and end with </html>. The file must be COMPLETE.\n` +
     `- It must be a WORKING app with real interactive functionality for the request — not a placeholder, not a landing page, not a heading that says it is initialized.\n` +
-    `- Keep it compact (under ~250 lines).\n` +
+    `- Keep it compact (under ~150 lines, minimal CSS, short names) — the reply length is limited, so a long file gets cut off.\n` +
     `- Return ONLY the HTML code. No explanation, no markdown fences.`
   );
+}
+
+/** True when a model reply started as an HTML file but never finished it. */
+export function looksTruncated(text: string): boolean {
+  if (!text) return false;
+  const lower = text.toLowerCase();
+  return lower.includes('<!doctype html>') && !lower.includes('</html>');
 }
 
 export interface GatewayResult {
@@ -172,8 +179,16 @@ export async function callCodexaGenerate(
       throw new Error(`CODEXA gateway returned HTTP ${res.status} — the cloud model did not answer.`);
     }
     const data = (await res.json()) as { text?: string; tier?: string; model?: string; notice?: string | null };
-    const html = extractHtml(typeof data.text === 'string' ? data.text : '');
+    const replyText = typeof data.text === 'string' ? data.text : '';
+    const html = extractHtml(replyText);
     if (!html) {
+      // Dec 8, 2026: tell truncation apart from a non-HTML reply. The
+      // Workers AI model has a bounded output: a long app starts with
+      // <!DOCTYPE html> and gets cut off before </html>. The repair
+      // retry needs to know that (write it SHORTER), not just "no HTML".
+      if (looksTruncated(replyText)) {
+        throw new Error('TRUNCATED: the reply started as HTML but was cut off before </html> — the file was incomplete.');
+      }
       throw new Error('CODEXA gateway answered but returned no HTML file (blank or unparsable reply).');
     }
     return { html, tier: data.tier, model: data.model };
@@ -203,12 +218,13 @@ async function tryGenerate(
   request: string,
   fetchImpl: FetchFn,
   timeoutMs: number,
-): Promise<GatewayResult | { error: string }> {
+): Promise<GatewayResult | { error: string; truncated?: boolean }> {
   try {
     return await callCodexaGenerate(request, fetchImpl, timeoutMs);
   } catch (e) {
     const msg = String((e as Error)?.message || e);
     if (msg.includes('no HTML file')) return { error: 'the reply contained no HTML file' };
+    if (msg.startsWith('TRUNCATED')) return { error: 'the reply was cut off before </html>', truncated: true };
     throw e;
   }
 }
@@ -257,10 +273,15 @@ export async function buildApp(prompt: string, opts: BuildAppOptions = {}): Prom
       : validateAppHtml(gen.html);
   if (!check.ok) {
     // Attempt 2 — one repair retry, with the concrete failures fed back.
+    // A truncated first attempt gets different instructions: the model
+    // must write the file SHORTER, not just fix it — the first file
+    // died on output length, and a same-length retry dies the same way.
     const repairPrompt =
-      `Your previous file failed these checks:\n- ${check.errors.join('\n- ')}\n\n` +
-      `Return the COMPLETE fixed file for this request: ${request}\n` +
-      `Same rules: one self-contained HTML file, inline CSS/JS only, complete, no explanation.`;
+      'error' in gen && gen.truncated
+        ? `Your last reply was cut off before </html> — the file was incomplete. Write the COMPLETE file again, SHORTER: under 120 lines, minimal CSS, short names, all logic in one small script. It must start with <!DOCTYPE html> and end with </html>. Request: ${request}`
+        : `Your previous file failed these checks:\n- ${check.errors.join('\n- ')}\n\n` +
+          `Return the COMPLETE fixed file for this request: ${request}\n` +
+          `Same rules: one self-contained HTML file, inline CSS/JS only, complete, no explanation.`;
     const gen2 = await tryGenerate(repairPrompt, fetchImpl, timeoutMs);
     if ('error' in gen2) {
       throw new Error(

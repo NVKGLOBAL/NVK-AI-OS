@@ -110,6 +110,8 @@ export function classifyOsCapability(capabilityId: string, _input?: unknown): Ri
     case 'web.search':
     case 'web.fetch':
       return base(1, 'Non-destructive external network call (read-only; only the query/URL leaves the device). Executes immediately; surfaced as a dismissible toast.');
+    case 'research.report':
+      return base(1, 'Non-destructive external calls (web search + CODEXA gateway synthesis) with the result written to a sandboxed local document (IndexedDB). Executes immediately; surfaced as a dismissible toast.');
     case 'image.generation':
       return base(1, 'Non-destructive external call (CODEXA worker / Pollinations) producing verified bytes into a local artifact. Executes immediately; surfaced as a dismissible toast.');
     case 'filesystem.write':

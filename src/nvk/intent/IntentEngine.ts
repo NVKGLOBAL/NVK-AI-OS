@@ -10,6 +10,7 @@ export type Intent =
   | "messaging"
   | "software_generation"
   | "web_research"
+  | "research_report"
   | "document_generation"
   | "workflow_execution"
   | "conversation"
@@ -90,7 +91,20 @@ export class IntentEngine {
       intent = 'software_generation';
       objective = prompt;
     }
-    // 9. Workflows & Research
+    // 9. Multi-step research report (Dec 8, 2026 — Failure 3): a
+    // research request that asks for a report/document/brief runs the
+    // 3-step pipeline (gather → analyze → write) and produces a real
+    // supporting document. A bare "research X" stays web_research
+    // (search results only, no document).
+    else if (
+      p.includes('research') &&
+      (p.includes('report') || p.includes('document') || p.includes('brief') ||
+       p.includes('write') || p.includes('summary') || p.includes('dossier') || p.includes('memo'))
+    ) {
+      intent = 'research_report';
+      objective = prompt;
+    }
+    // 10. Workflows & Research
     // Slice 7: the hardcoded Texas-solar rule is removed. The old rule
     // routed ANY research mentioning "commercial solar" OR "texas" OR
     // "pitch deck" to workflow_execution, which built a hardcoded Texas

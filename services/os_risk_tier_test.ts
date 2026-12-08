@@ -51,7 +51,7 @@ async function runTests() {
   // ------------------------------------------------------------------
   console.log('Tier 1: classification table over the shipped registry...');
   const shippedIds = unifiedCapabilityRegistry.getShipped().map((c) => c.id);
-  check(shippedIds.length === 15, `expected 15 shipped capabilities, got ${shippedIds.length}: ${shippedIds.join(', ')}`);
+  check(shippedIds.length === 16, `expected 16 shipped capabilities, got ${shippedIds.length}: ${shippedIds.join(', ')}`);
   const all = assertAllOsCapabilitiesClassified(shippedIds);
   check(all.ok, `unclassified capabilities default to Tier 2: ${all.unclassified.join(', ')}`);
 

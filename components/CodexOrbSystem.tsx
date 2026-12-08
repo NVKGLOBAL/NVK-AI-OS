@@ -10,8 +10,10 @@ import { CSS3DRenderer, CSS3DObject } from 'three/addons/renderers/CSS3DRenderer
 import { gsap } from 'gsap';
 import { CyberSynth, playHaptic } from '../lib/soundEffects';
 import { resolveAxiomPanelId, AXIOM_TAP_TOLERANCE_UNITS } from '../lib/axiomPanelMapping';
+import { NvkAvatarFace, avatarModeForOrbState } from './visuals/NvkAvatarFace';
 import type { PanelDefinition, NodeInfo, SubAgent, ThoughtGlyph, ClusterNode, NavigationInput, NVKOrbState } from '../types';
 import { OrbMode, ParticleBackgroundMode, PanelLayout } from '../types';
+import { nvkEventBus } from '../src/nvk/events/NVKEventBus';
 import type { SystemStateContextType } from '../context/SystemContext';
 
 const IS_MOBILE = typeof navigator !== 'undefined' ? /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) : false;
@@ -96,6 +98,7 @@ const fragmentShader = `
   uniform float uGridFactor;
   uniform float uScanlineFactor;
   uniform float uHover;
+  uniform float uActivity;
   varying vec3 vNormal;
   varying vec3 vLocalPosition;
   
@@ -153,9 +156,21 @@ const fragmentShader = `
     // Soft, pulsing overall base glow
     float centerPulse = 0.5 + 0.5 * sin(uTime * 3.5);
     float pulseAxiom = dotProduct * centerPulse * 0.4;
+
+    // CORE GLOW (Dec 8, 2026 fix): the disc centre used to go black.
+    // The torus ring (radius 2.8) is buried inside the radius-5
+    // sphere, so torusCore is ~0 on the visible surface; the rim term
+    // is 0 face-on; only pulseAxiom (at most 0.4, oscillating to 0)
+    // lit the centre. Additive blending then added ~nothing: a black
+    // disc with a bright rim — a black hole, not a sentient core.
+    // coreGlow gives every front-facing fragment a solid base so the
+    // centre is always lit; uActivity flares it when real work runs
+    // (driven by the event bus, not a clock), so the glow tracks
+    // execution.
+    float coreGlow = dotProduct * 0.65;
     
     // Merge glowing elements together
-    float glowFactor = (rimIntensity * 3.0 + pulseAxiom + torusCore * uTorusFactor + flowLine * uFlowFactor + gridPattern * uGridFactor + scanlineIntensity + uHover * 2.0);
+    float glowFactor = (rimIntensity * 3.0 + pulseAxiom + coreGlow + uActivity * 1.4 + torusCore * uTorusFactor + flowLine * uFlowFactor + gridPattern * uGridFactor + scanlineIntensity + uHover * 2.0);
     
     // Tactile entropy flicker
     float flicker = 1.0 - (sin(uTime * (18.0 + uEntropy * 36.0)) * 0.5 + 0.5) * uEntropy * 0.15;
@@ -177,6 +192,7 @@ const fragmentShader = `
     // Alpha transparency channel: high transparency on centers, high opacity on rim glow and torus tracks
     float alphaVal = clamp(
       rimIntensity * (0.95 + uHover * 0.35) + 
+      coreGlow * 0.55 +
       torusCore * (0.55 + uHover * 0.3) + 
       flowLine * 0.95 + 
       gridPattern * 0.5 + 
@@ -362,6 +378,13 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
   const hoveredCoreRef = useRef<THREE.Object3D | null>(null);
   const autoRecenterRef = useRef(autoRecenter);
   const nvkOrbStateRef = useRef<NVKOrbState>(nvkOrbState);
+  // Orb activity (Dec 8, 2026 core-glow fix): real execution activity
+  // from the event bus. Spikes to 1 on every real run event (intent,
+  // tool start, task complete, artifact created) and decays toward
+  // the 0.12 idle baseline each frame. The shader's uActivity flare
+  // reads this — the glow tracks work actually happening, not a clock.
+  // (AGENTS.md rule 6: the orb subscribes to the event bus.)
+  const orbActivityRef = useRef(0.12);
   const [rendererError, setRendererError] = React.useState(false);
   const [retryCount, setRetryCount] = React.useState(0);
   // Silent-black fallback view (phone fix, 2026-11-27): when the canvas
@@ -456,6 +479,28 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
   useEffect(() => {
     nvkOrbStateRef.current = nvkOrbState;
   }, [nvkOrbState]);
+
+  // Dec 8, 2026 core-glow fix: the orb's activity flare is driven by
+  // REAL runs, not a timer. Every intent, tool start, task completion
+  // and artifact creation spikes the activity the shader reads; the
+  // animate loop decays it back to the idle baseline. A user just
+  // looking at the OS sees a steady green glow; running work makes it
+  // flare. (AGENTS.md rule 6: the orb subscribes to the event bus.)
+  useEffect(() => {
+    const unsub = nvkEventBus.subscribe((event) => {
+      if (
+        event.type === 'intent.detected' ||
+        event.type === 'tool.started' ||
+        event.type === 'tool.completed' ||
+        event.type === 'task.completed' ||
+        event.type === 'artifact.created' ||
+        event.type === 'plan.created'
+      ) {
+        orbActivityRef.current = 1.0;
+      }
+    });
+    return unsub;
+  }, []);
 
   useEffect(() => {
     speedRef.current = nodeAnimationSpeed;
@@ -1239,7 +1284,8 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
         uFlowFactor: { value: flowFactorRef.current },
         uGridFactor: { value: gridFactorRef.current },
         uScanlineFactor: { value: scanlineFactorRef.current },
-        uHover: { value: 0.0 }
+        uHover: { value: 0.0 },
+        uActivity: { value: 0.12 }
       }, 
       blending: THREE.AdditiveBlending, 
       transparent: true 
@@ -1635,7 +1681,10 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
 
             if (orb.material instanceof THREE.ShaderMaterial) {
               const currentNvkState = nvkOrbStateRef.current;
-              let targetColor = new THREE.Vector3(0.0, 0.9, 1.0); // default cyan
+              // Dec 8, 2026: the idle orb is sovereign green, not cyan.
+              // The core is NVK green; other states keep their meaning
+              // (THINKING purple, LISTENING blue, ERROR red).
+              let targetColor = new THREE.Vector3(0.05, 1.0, 0.45); // idle: sovereign green
               let stateEntropyBoost = 0;
 
               if (currentNvkState === 'LISTENING') {
@@ -1677,6 +1726,13 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
               orb.material.uniforms.uScanlineFactor.value = scanlineFactorRef.current;
               if (orb.material.uniforms.uHover) {
                 orb.material.uniforms.uHover.value += (targetHover - orb.material.uniforms.uHover.value) * 0.2 * dtSim;
+              }
+              // Activity flare: decay toward the 0.12 idle baseline and
+              // hand the live value to the shader. Spikes come from the
+              // event-bus subscription below (real runs only).
+              orbActivityRef.current += (0.12 - orbActivityRef.current) * Math.min(0.03 * dtSim, 1);
+              if (orb.material.uniforms.uActivity) {
+                orb.material.uniforms.uActivity.value = orbActivityRef.current;
               }
             }
             
@@ -3478,14 +3534,9 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
               screen is never an empty black void. When the WebGL canvas
               is black or the context is lost, NVK is still visibly
               present as a glowing orb while the user retries. */}
+          {/* The face stays even when the 3D context is lost. */}
           <div className="flex items-center justify-center">
-            <div className="relative w-28 h-28">
-              <div className="absolute inset-0 rounded-full bg-[radial-gradient(circle_at_35%_35%,rgba(52,211,153,0.9),rgba(6,182,212,0.55)_45%,rgba(2,6,23,0)_75%)] shadow-[0_0_60px_rgba(6,182,212,0.6)] animate-pulse" />
-              <div className="absolute inset-3 rounded-full border border-dashed border-cyan-400/50 animate-[spin_8s_linear_infinite]" />
-              <div className="absolute inset-0 flex items-center justify-center">
-                <span className="text-cyan-100 font-mono text-xs font-bold tracking-widest">NVK</span>
-              </div>
-            </div>
+            <NvkAvatarFace mode="still" />
           </div>
           <h2 className="text-2xl font-cinzel font-bold text-rose-400">3D Engine Context Lost</h2>
           <p className="text-slate-400 font-mono text-sm leading-relaxed">
@@ -3518,6 +3569,15 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
     <>
       <div ref={mountRef} id="codex-orb-canvas-container" className="absolute inset-0 z-10 pointer-events-auto touch-none" />
 
+      {/* NVK avatar face (Dec 8, 2026): the avatar IS the face of the
+          OS. Idle video when idle, working video while a task runs,
+          still image as fallback. It sits in the middle of the
+          glowing green core — face + body read as one living AI.
+          Pointer-events-none so stage taps still reach the canvas. */}
+      <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20 pointer-events-none">
+        <NvkAvatarFace mode={avatarModeForOrbState(nvkOrbState)} />
+      </div>
+
       {/* Silent-black fallback (phone fix, 2026-11-27): when the watchdog
           finds the canvas black, NVK is still visibly present as a
           glowing CSS orb — no "Context Lost" heading, the context is not
@@ -3525,13 +3585,9 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
           reach the canvas. */}
       {blackFallback && (
         <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-slate-950/85 text-center p-8 pointer-events-none">
-          <div className="relative w-40 h-40">
-            <div className="absolute inset-0 rounded-full bg-[radial-gradient(circle_at_35%_35%,rgba(52,211,153,0.9),rgba(6,182,212,0.55)_45%,rgba(2,6,23,0)_75%)] shadow-[0_0_60px_rgba(6,182,212,0.6)] animate-pulse" />
-            <div className="absolute inset-3 rounded-full border border-dashed border-cyan-400/50 animate-[spin_8s_linear_infinite]" />
-            <div className="absolute inset-0 flex items-center justify-center">
-              <span className="text-cyan-100 font-mono text-sm font-bold tracking-widest">NVK</span>
-            </div>
-          </div>
+          {/* The face stays even when 3D is down — the avatar is NVK,
+              the shader orb is only its body. */}
+          <NvkAvatarFace mode={avatarModeForOrbState(nvkOrbState)} />
           <p className="text-slate-400 font-mono text-[11px] mt-6 leading-relaxed max-w-xs">
             3D preview unavailable on this device — showing the NVK orb.
           </p>

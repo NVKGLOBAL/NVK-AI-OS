@@ -286,8 +286,8 @@ async function main(): Promise<void> {
     orb.includes('webglcontextlost') && orb.includes('setRendererError(true)'),
   );
   check(
-    'Fallback view shows a visible CSS orb, never a void',
-    orb.includes('CSS orb fallback') && orb.includes('radial-gradient(circle_at_35%_35%'),
+    'Fallback view shows a visible face, never a void',
+    orb.includes('The face stays even when 3D is down') && orb.includes('<NvkAvatarFace'),
   );
   check(
     'Orb shader is untouched (no speculative rewrite)',

@@ -70,6 +70,15 @@ export class Planner {
         status: 'pending',
         input: { topic: parsed.objective || prompt }
       });
+    } else if (intent === 'research_report') {
+      graph.addNode({
+        id: `node-${Date.now()}-1`,
+        objective: `Research and write a report: ${parsed.objective || prompt}`,
+        capability: 'research.report',
+        dependencies: [],
+        status: 'pending',
+        input: { topic: parsed.objective || prompt }
+      });
     } else if (intent === 'web_research') {
       graph.addNode({
         id: `node-${Date.now()}-1`,

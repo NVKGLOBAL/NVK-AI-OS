@@ -390,6 +390,11 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
         spawnAppId = 'NexusBrowser';
       } else if (runtimeResponse.intent === 'document_generation') {
         spawnAppId = 'DocumentWorkspace';
+      } else if (runtimeResponse.intent === 'research_report') {
+        // Multi-step research (Dec 8, 2026): the report is a real
+        // document in the store — open the Document Workspace so the
+        // user reads/downloads it instead of a chat message.
+        spawnAppId = 'DocumentWorkspace';
       } else if (runtimeResponse.intent === 'software_generation') {
         // Builder upgrade (Dec 8, 2026): a built app opens the App
         // Preview panel, where it renders live. Before this, the

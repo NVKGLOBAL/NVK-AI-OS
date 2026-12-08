@@ -95,6 +95,7 @@ import ClusterConfigPanel from './components/panels/ClusterConfigPanel';
 import NVKVoiceOrchestratorPanel from './components/panels/NVKVoiceOrchestratorPanel';
 import { DocumentWorkspace } from './components/panels/DocumentWorkspace';
 import { AppPreviewPanel } from './components/panels/AppPreviewPanel';
+import { NvkAvatarFace } from './components/visuals/NvkAvatarFace';
 import { WorkflowWorkspace } from './components/panels/WorkflowWorkspace';
 import { SubAgentConstellation } from './components/panels/SubAgentConstellation';
 import { NVKCommandLayer } from './components/spatial/NVKCommandLayer';
@@ -968,7 +969,21 @@ export const App: React.FC = () => {
     if (intent.spawnAppId) {
       const targetPanelId = intent.spawnAppId;
       const panelDef = PANEL_DEFINITIONS.find(p => p.id === targetPanelId);
-      const label = panelDef ? panelDef.name : targetPanelId;
+      // Dec 8, 2026 (Failure 2): never spawn a node for a panel id
+      // that has no registered panel. The old code spawned the node
+      // anyway and getPanelContent's default branch showed "Panel
+      // content not found for {panelId}" — the exact dead end NvK hit
+      // when asking for a build. An unknown id is an honest message,
+      // never a dead panel.
+      if (!panelDef) {
+        addEchoMessage(
+          AgentName.SystemControl,
+          `I don't have a panel called "${targetPanelId}" — say what you want it to do and I'll build it as an app instead.`,
+          'text-amber-400',
+        );
+        return;
+      }
+      const label = panelDef.name;
       const targetNodeId = `${activeCluster.id}-${targetPanelId.toLowerCase()}`;
 
       // Check if node exists in cluster
@@ -2196,6 +2211,18 @@ const mockShatterpointData = {
                     />
                   </Suspense>
                 </ThreeErrorBoundary>
+
+                {/* NVK avatar face, compact (Dec 8, 2026): the same face
+                    as the immersive orb, sized to the split-stage core
+                    (~90px). Idle video when idle, working video while a
+                    task runs, still image as fallback. Pointer-events
+                    none so orb taps still reach the canvas. */}
+                <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20 pointer-events-none">
+                  <NvkAvatarFace
+                    size="compact"
+                    mode={agentState === 'idle' ? 'idle' : agentState === 'error' ? 'still' : 'working'}
+                  />
+                </div>
 
                 {/* Live 3D Badge Overlay */}
                 <div className="absolute top-2 right-2 z-20 flex items-center gap-2 bg-slate-950/85 backdrop-blur-md px-3 py-1 rounded-full border border-cyan-500/30 text-[9px] font-mono text-cyan-300 shadow-lg">

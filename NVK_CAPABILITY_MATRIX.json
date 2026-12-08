@@ -12,6 +12,7 @@
     ],
     "creation": [
       { "id": "documents.create", "name": "Document & Pitch Deck Artifacts", "available": true },
+      { "id": "research.report", "name": "Multi-Step Research Report", "available": true },
       { "id": "software.generate", "name": "Software Generation", "available": true },
       { "id": "image.generation", "name": "Image Generation Engine", "available": true }
     ],
