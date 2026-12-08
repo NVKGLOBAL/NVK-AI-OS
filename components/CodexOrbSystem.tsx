@@ -142,12 +142,19 @@ const fragmentShader = `
     float angleP = atan(poloidalDir.y, poloidalDir.x + 0.00001);
     
     float spiralFlow = sin(angleP * 4.0 + angleT * 8.0 - uTime * 4.5);
-    float flowLine = smoothstep(0.7, 1.0, spiralFlow) * torusCore;
+    // Dec 8, 2026 (live failure: flat pale disc) — the old flow/grid
+    // terms were multiplied by torusCore, which measures ~0.005 on the
+    // visible sphere surface (the radius-2.8 torus ring is buried inside
+    // the radius-5 sphere), so the orb showed NO streams and NO grid —
+    // a smooth disc. The surface terms now stand on their own (torusCore
+    // only deepens them near the ring), so the streams and lattice are
+    // actually visible on the face of the orb.
+    float flowLine = smoothstep(0.7, 1.0, spiralFlow) * (0.3 + torusCore);
     
     // Fine holographic wireframe grid lines representing field resonance coordinates
     float toroidalGrid = abs(sin(angleT * 12.0));
     float poloidalGrid = abs(sin(angleP * 8.0));
-    float gridPattern = (smoothstep(0.92, 1.0, toroidalGrid) + smoothstep(0.92, 1.0, poloidalGrid)) * torusCore * 0.45;
+    float gridPattern = (smoothstep(0.92, 1.0, toroidalGrid) + smoothstep(0.92, 1.0, poloidalGrid)) * (0.3 + torusCore * 0.45);
     
     // Vertical scanning cyber-lines
     float scanline = sin(vLocalPosition.z * 12.0 + uTime * 5.5);
@@ -188,6 +195,11 @@ const fragmentShader = `
     vec3 hoverShift = mix(entropyShift, hoverCyan, uHover * 0.85);
     
     vec3 lighting = hoverShift * glowFactor * flicker * (1.1 + uEntropy * 0.6 + uHover * 0.5);
+    // Dec 8, 2026 (live failure: pale mint/cyan disc) — the old uncapped
+    // lighting hit 3-4x at the rim and blew out to white-cyan through
+    // the bloom pass. Capped, the rim stays bright GREEN instead of
+    // washing pale, and the centre keeps its green hue.
+    lighting = min(lighting, vec3(1.6));
     
     // Alpha transparency channel: high transparency on centers, high opacity on rim glow and torus tracks
     float alphaVal = clamp(
@@ -1050,9 +1062,13 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
     try {
         const renderScene = new RenderPass(scene, camera);
         const bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 1.2, 0.4, 0.85);
-        bloomPass.threshold = 0;
-        bloomPass.strength = 1.0;
-        bloomPass.radius = 0;
+        // Dec 8, 2026 (live failure: pale washed-out disc) — the old
+        // threshold 0 bloomed EVERYTHING, including the mid-green core,
+        // washing it pale. Only genuinely bright features (rim, streams)
+        // bloom now; the core keeps its saturated green.
+        bloomPass.threshold = 0.5;
+        bloomPass.strength = 0.9;
+        bloomPass.radius = 0.4;
         composer = new EffectComposer(renderer);
         composer.addPass(renderScene);
         composer.addPass(bloomPass);
@@ -1273,7 +1289,7 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
       vertexShader, 
       fragmentShader, 
       uniforms: { 
-        uColor: { value: new THREE.Color(0x10fa70) }, 
+        uColor: { value: new THREE.Color(0x00ff47) }, 
         uTime: { value: 0 }, 
         uEntropy: { value: 0 },
         uMouse: { value: new THREE.Vector3(-1000, -1000, -1000) },
@@ -1684,7 +1700,7 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
               // Dec 8, 2026: the idle orb is sovereign green, not cyan.
               // The core is NVK green; other states keep their meaning
               // (THINKING purple, LISTENING blue, ERROR red).
-              let targetColor = new THREE.Vector3(0.05, 1.0, 0.45); // idle: sovereign green
+              let targetColor = new THREE.Vector3(0.03, 1.0, 0.28); // idle: sovereign green
               let stateEntropyBoost = 0;
 
               if (currentNvkState === 'LISTENING') {

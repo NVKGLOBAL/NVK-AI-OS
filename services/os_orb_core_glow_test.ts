@@ -15,6 +15,16 @@
  * while real work runs). It also reads CodexOrbSystem.tsx and asserts
  * the fix markers are actually in the shipped source.
  *
+ * Dec 8, 2026 round 2 (live failure: flat pale mint/cyan disc) — the
+ * core-glow fix only made the disc BRIGHTER; it stayed a smooth disc,
+ * because the flow/grid structure terms were ALSO multiplied by
+ * torusCore, which measures ~0.005 on the visible surface (measured
+ * below: max flowLine 0.002, max gridPattern 0.000 across the face-on
+ * disc). This test now ports the colour path too and checks STRUCTURE
+ * (glow varies with angle at fixed radius — streams/lattice visible)
+ * and COLOUR (centre is green-dominant, not cyan-white), plus the
+ * lighting cap and bloom-threshold markers in the shipped source.
+ *
  * Run: npx tsx services/os_orb_core_glow_test.ts
  * (also wired into `npm test`.)
  */
@@ -35,6 +45,8 @@ const smoothstep = (e0: number, e1: number, x: number) => {
   const t = clamp((x - e0) / (e1 - e0), 0, 1);
   return t * t * (3 - 2 * t);
 };
+const mix3 = (a: [number, number, number], b: [number, number, number], t: number): [number, number, number] =>
+  [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 
 export interface FragmentInputs {
   /** Normal facing the camera: 1 = disc centre, 0 = rim. */
@@ -53,15 +65,24 @@ export interface FragmentOut {
   alpha: number;
   /** Additive-blend contribution: lighting * alpha. ~0 = black. */
   contribution: number;
+  /** Final RGB after the GLSL colour chain + lighting cap. */
+  rgb: [number, number, number];
+  flowLine: number;
+  gridPattern: number;
+  torusCore: number;
 }
 
 /**
- * Faithful port of the CodexOrbSystem fragment shader's brightness
- * path. `withCoreGlow` selects the Dec 8 fix (coreGlow base term +
+ * Faithful port of the CodexOrbSystem fragment shader's brightness +
+ * colour path. `withCoreGlow` selects the Dec 8 fix (coreGlow base term +
  * uActivity flare + coreGlow in alpha); false reproduces the old
- * shader exactly (uActivity ignored, no coreGlow).
+ * shader exactly (uActivity ignored, no coreGlow). The round-2 shader
+ * (flow/grid decoupled from torusCore, lighting capped at 1.6, idle
+ * green (0.03, 1.0, 0.28)) is what this port implements — the OLD
+ * flow/grid formulas are kept under `withOldStructure` for the
+ * before/after structure measurement.
  */
-export function fragmentBrightness(inp: FragmentInputs, withCoreGlow: boolean): FragmentOut {
+export function fragmentBrightness(inp: FragmentInputs, withCoreGlow: boolean, withOldStructure = false): FragmentOut {
   const { dotProduct, pos, uTime, uEntropy, uHover, uActivity } = inp;
   const [px, py, pz] = pos;
   const rimIntensity = Math.pow(1 - dotProduct, 3);
@@ -82,11 +103,19 @@ export function fragmentBrightness(inp: FragmentInputs, withCoreGlow: boolean): 
   const angleP = Math.atan2(poloidalDir[1], poloidalDir[0] + 0.00001);
 
   const spiralFlow = Math.sin(angleP * 4 + angleT * 8 - uTime * 4.5);
-  const flowLine = smoothstep(0.7, 1, spiralFlow) * torusCore;
+  // Round 2: surface terms stand on their own (torusCore only deepens
+  // them). Old formula multiplied by torusCore alone (~0 on the face).
+  // The pre-coreGlow shader had the old structure too, so the old
+  // branch uses the old formulas.
+  const useOldStructure = withOldStructure || !withCoreGlow;
+  const flowLine = useOldStructure
+    ? smoothstep(0.7, 1, spiralFlow) * torusCore
+    : smoothstep(0.7, 1, spiralFlow) * (0.3 + torusCore);
   const toroidalGrid = Math.abs(Math.sin(angleT * 12));
   const poloidalGrid = Math.abs(Math.sin(angleP * 8));
-  const gridPattern =
-    (smoothstep(0.92, 1, toroidalGrid) + smoothstep(0.92, 1, poloidalGrid)) * torusCore * 0.45;
+  const gridPattern = useOldStructure
+    ? (smoothstep(0.92, 1, toroidalGrid) + smoothstep(0.92, 1, poloidalGrid)) * torusCore * 0.45
+    : (smoothstep(0.92, 1, toroidalGrid) + smoothstep(0.92, 1, poloidalGrid)) * (0.3 + torusCore * 0.45);
   const scanline = Math.sin(pz * 12 + uTime * 5.5);
   const scanlineIntensity = smoothstep(0.6, 1, scanline) * 0.12;
 
@@ -110,7 +139,21 @@ export function fragmentBrightness(inp: FragmentInputs, withCoreGlow: boolean): 
 
   const flicker =
     1 - (Math.sin(uTime * (18 + uEntropy * 36)) * 0.5 + 0.5) * uEntropy * 0.15;
-  const lighting = glowFactor * flicker * (1.1 + uEntropy * 0.6 + uHover * 0.5);
+
+  // Colour chain (round 2: idle green is (0.03, 1.0, 0.28), not cyan).
+  const baseColor: [number, number, number] = [0.03, 1.0, 0.28];
+  const quantumCyan: [number, number, number] = [0.05, 0.85, 1.0];
+  const ultravioletField: [number, number, number] = [0.48, 0.12, 1.0];
+  const hoverCyan: [number, number, number] = [0.0, 1.0, 0.95];
+  let hoverShift = mix3(baseColor, quantumCyan, torusCore * 0.75 + flowLine * 0.3);
+  hoverShift = mix3(hoverShift, ultravioletField, flowLine * 0.45);
+  hoverShift = mix3(hoverShift, [1.0, 0.35, 0.15], uEntropy * 0.65);
+  hoverShift = mix3(hoverShift, hoverCyan, uHover * 0.85);
+  // Round 2: lighting is capped at 1.6 — uncapped it hit 3-4x at the rim
+  // and blew out to white-cyan through the bloom pass.
+  const lighting: [number, number, number] = hoverShift.map((v) =>
+    Math.min(v * glowFactor * flicker * (1.1 + uEntropy * 0.6 + uHover * 0.5), 1.6),
+  ) as [number, number, number];
 
   let alphaVal = clamp(
     rimIntensity * (0.95 + uHover * 0.35) +
@@ -124,7 +167,11 @@ export function fragmentBrightness(inp: FragmentInputs, withCoreGlow: boolean): 
   );
   alphaVal = clamp(alphaVal * (1 + uEntropy * 0.4 + uHover * 0.2), 0.15, 0.99);
 
-  return { glowFactor, alpha: alphaVal, contribution: lighting * alphaVal };
+  // Brightness is the green channel (the shader's dominant channel) —
+  // the old scalar test used the same number before the colour chain
+  // existed, so the old/new centre and rim thresholds still compare.
+  const contribution = lighting[1] * alphaVal;
+  return { glowFactor, alpha: alphaVal, contribution, rgb: lighting, flowLine, gridPattern, torusCore };
 }
 
 // Disc centre, face-on, at a mid pulse phase (uTime = 0).
@@ -165,15 +212,63 @@ check('old shader worst-phase centre is ~black (< 0.05)', oldDark.contribution <
 // The fix: the centre is solidly lit at every pulse phase.
 check('new shader disc centre is lit (>= 0.3)', newCentre.contribution >= 0.3, `got ${newCentre.contribution.toFixed(3)}`);
 check('new shader worst-phase centre stays lit (>= 0.3)', newDark.contribution >= 0.3, `got ${newDark.contribution.toFixed(3)}`);
-// No regression at the rim, and real activity flares the core.
+// No regression at the rim, and real activity flares the core. (The
+// flare is asserted on glowFactor, not on the displayed green channel:
+// the 1.6 lighting cap saturates green at idle already, so the flare
+// shows in the shader's brightness and in the red/blue channels, not
+// in a green number that is already clipped.)
 check('rim stays bright in the new shader (>= 1.0)', newRim.contribution >= 1.0, `got ${newRim.contribution.toFixed(3)}`);
-check('activity flare brightens the core', newActive.contribution > newCentre.contribution, `${newActive.contribution.toFixed(3)} vs ${newCentre.contribution.toFixed(3)}`);
+check('activity flare brightens the core (glowFactor)', newActive.glowFactor > newCentre.glowFactor, `${newActive.glowFactor.toFixed(3)} vs ${newCentre.glowFactor.toFixed(3)}`);
+
+// Round 2 (live failure: flat pale disc) — the old structure terms were
+// ~0 on the visible face, so the orb was a smooth disc. Measure the
+// face-on disc at fixed radius r=3 across angles: the OLD formulas show
+// no structure at all; the NEW formulas vary with angle (streams/grid
+// visible) and the centre colour is green-dominant, not cyan-white.
+const discPoint = (r: number, a: number): FragmentInputs => {
+  const px = r * Math.cos(a);
+  const py = r * Math.sin(a);
+  const pz = Math.sqrt(25 - r * r);
+  // dotProduct for a sphere viewed face-on from +z: normal.z / 5.
+  return { dotProduct: pz / 5, pos: [px, py, pz], uTime: 0, uEntropy: 0, uHover: 0, uActivity: 0.12 };
+};
+let oldMaxFlow = 0;
+let oldMaxGrid = 0;
+let newMaxFlow = 0;
+let newMaxGrid = 0;
+let newGlowMin = Infinity;
+let newGlowMax = -Infinity;
+for (let a = 0; a < Math.PI * 2; a += Math.PI / 12) {
+  const p = discPoint(3, a);
+  const o = fragmentBrightness(p, true, true);
+  const n = fragmentBrightness(p, true, false);
+  oldMaxFlow = Math.max(oldMaxFlow, o.flowLine);
+  oldMaxGrid = Math.max(oldMaxGrid, o.gridPattern);
+  newMaxFlow = Math.max(newMaxFlow, n.flowLine);
+  newMaxGrid = Math.max(newMaxGrid, n.gridPattern);
+  newGlowMin = Math.min(newGlowMin, n.glowFactor);
+  newGlowMax = Math.max(newGlowMax, n.glowFactor);
+}
+console.log(`  old structure on the face: max flowLine ${oldMaxFlow.toFixed(4)}, max gridPattern ${oldMaxGrid.toFixed(4)}`);
+console.log(`  new structure on the face: max flowLine ${newMaxFlow.toFixed(3)}, max gridPattern ${newMaxGrid.toFixed(3)}, glow range ${newGlowMin.toFixed(2)}–${newGlowMax.toFixed(2)}`);
+console.log(`  new centre rgb: [${newCentre.rgb.map((v) => v.toFixed(2)).join(', ')}]`);
+check('old structure is invisible on the face (max flowLine < 0.01)', oldMaxFlow < 0.01, `got ${oldMaxFlow.toFixed(4)}`);
+check('old grid is invisible on the face (max gridPattern < 0.01)', oldMaxGrid < 0.01, `got ${oldMaxGrid.toFixed(4)}`);
+check('new streams are visible on the face (max flowLine >= 0.1)', newMaxFlow >= 0.1, `got ${newMaxFlow.toFixed(3)}`);
+check('new glow varies with angle at fixed radius (range >= 0.3)', newGlowMax - newGlowMin >= 0.3, `range ${(newGlowMax - newGlowMin).toFixed(3)}`);
+check('new centre is green-dominant (G > B and G > 2R)', newCentre.rgb[1] > newCentre.rgb[2] && newCentre.rgb[1] > 2 * newCentre.rgb[0], `rgb [${newCentre.rgb.map((v) => v.toFixed(2)).join(', ')}]`);
+check('new centre blue stays below 75% of green (not cyan-white)', newCentre.rgb[2] < 0.75 * newCentre.rgb[1], `B ${newCentre.rgb[2].toFixed(2)} vs G ${newCentre.rgb[1].toFixed(2)}`);
+check('lighting is capped (no channel above 1.6)', newCentre.rgb.every((v) => v <= 1.6 + 1e-9) && newRim.rgb.every((v) => v <= 1.6 + 1e-9), `centre [${newCentre.rgb.map((v) => v.toFixed(2)).join(', ')}] rim [${newRim.rgb.map((v) => v.toFixed(2)).join(', ')}]`);
 
 // The fix markers must be in the shipped source, not just in this test.
 const src = readFileSync('components/CodexOrbSystem.tsx', 'utf8');
 check('fragment shader declares uActivity', src.includes('uniform float uActivity;'));
 check('fragment shader has coreGlow base term', src.includes('float coreGlow = dotProduct * 0.65;'));
-check('idle orb colour is sovereign green, not cyan', src.includes('new THREE.Vector3(0.05, 1.0, 0.45)'));
+check('idle orb colour is sovereign green, not cyan', src.includes('new THREE.Vector3(0.03, 1.0, 0.28)'));
+check('flow lines stand on their own, not on torusCore alone', src.includes('float flowLine = smoothstep(0.7, 1.0, spiralFlow) * (0.3 + torusCore);'));
+check('grid stands on its own, not on torusCore alone', src.includes('(0.3 + torusCore * 0.45)'));
+check('lighting is capped so the rim cannot blow out white', src.includes('lighting = min(lighting, vec3(1.6));'));
+check('bloom no longer fires on the whole disc', src.includes('bloomPass.threshold = 0.5;'));
 check('orb subscribes to the event bus for activity', src.includes("nvkEventBus.subscribe") && src.includes("orbActivityRef.current = 1.0;"));
 check('animate loop writes uActivity to the shader', src.includes('uniforms.uActivity'));
 

@@ -5,7 +5,7 @@ import { NVKTask } from '../../types';
 import { Cpu, MemoryStick, Activity, CheckCircle2, CircleDashed, Terminal, HardDrive } from 'lucide-react';
 
 export const SystemMonitorPanel: React.FC = () => {
-  const { isModelLoaded, loadProgress, selectedModel, loadStatus, selectedProvider, isCloudMode } = useLocalLLM();
+  const { isModelLoaded, loadProgress, selectedModel, loadStatus, selectedProvider, isCloudMode, freeCloudEnabled } = useLocalLLM();
   const [tasks, setTasks] = useState<NVKTask[]>([]);
   
   useEffect(() => {
@@ -37,10 +37,19 @@ export const SystemMonitorPanel: React.FC = () => {
             <div className="flex justify-between"><span>Model:</span> <span className="text-cyan-400">{selectedModel || 'None'}</span></div>
             <div className="flex justify-between"><span>Status:</span> 
               <span className={isModelLoaded ? "text-emerald-400" : "text-amber-400"}>
-                {isModelLoaded ? 'ONLINE' : (loadProgress > 0 ? `LOADING (${Math.round(loadProgress)}%)` : 'OFFLINE')}
+                {isModelLoaded ? 'ONLINE' : (loadProgress > 0 ? `LOADING (${Math.round(loadProgress)}%)` : 'OFFLINE — not downloaded')}
               </span>
             </div>
-            <div className="flex justify-between"><span>Cloud Mode:</span> <span className={isCloudMode ? "text-amber-400" : "text-slate-500"}>{isCloudMode ? 'ACTIVE' : 'INACTIVE'}</span></div>
+            {/* Dec 8, 2026 (live failure: the monitor read as "AI is dead"):
+                "Cloud Mode" above is the provider-key cloud toggle (off by
+                default) — it is NOT the free cloud gateway, which is ON by
+                default and is the working brain whenever no local model is
+                loaded. Show it, so a fresh visitor sees the gateway is
+                live instead of concluding nothing works. The local model
+                stays OFFLINE until its weights are downloaded (tap Load) —
+                that is expected on a fresh browser, not a failure. */}
+            <div className="flex justify-between"><span>Free cloud gateway:</span> <span className={freeCloudEnabled ? "text-emerald-400" : "text-slate-500"}>{freeCloudEnabled ? 'ACTIVE' : 'INACTIVE'}</span></div>
+            <div className="flex justify-between"><span>Cloud (key) Mode:</span> <span className={isCloudMode ? "text-amber-400" : "text-slate-500"}>{isCloudMode ? 'ACTIVE' : 'INACTIVE'}</span></div>
           </div>
         </div>
 

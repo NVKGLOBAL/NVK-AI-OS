@@ -96,10 +96,32 @@ function wordsOf(utterance: string): string[] {
   return utterance.trim().split(/\s+/).filter(Boolean);
 }
 
+/**
+ * True when the utterance is a software-generation request ("make a
+ * chess game", "build me a todo tracker"). Mirrors IntentEngine rule 8
+ * (software_generation) — the dispatcher must never claim these as
+ * panel commands. Dec 8, 2026 live failure: "Make a chess game" hit the
+ * color-set branch below ("make" is a color verb, "game" was read as a
+ * color, "a chess" as a panel) and died with "I couldn't find a panel
+ * called 'a chess'" before the runtime ever saw it. A build request is
+ * not a panel command, so it falls through to the runtime untouched.
+ */
+function looksLikeBuildRequest(utterance: string): boolean {
+  const p = utterance.toLowerCase().trim();
+  return (
+    p.includes('chess game') ||
+    p.includes('write code') ||
+    /\b(build|make|create|code|program|develop)\b.{0,40}\b(app|application|game|website|web app|tool|tracker|timer|calculator|dashboard|chess|todo)\b/.test(p)
+  );
+}
+
 export function dispatchPanelCommand(utterance: string): PanelCommandResult {
   const text = utterance.trim();
   if (text.length === 0) return { handled: false };
   const lower = text.toLowerCase();
+
+  // Build requests are not panel commands — fall through to the runtime.
+  if (looksLikeBuildRequest(text)) return { handled: false };
 
   // Buga: there is no Buga panel in the OS (Buga glyphs live in the
   // Glyph Composer). Say so plainly — never pretend to open one.
@@ -130,6 +152,15 @@ export function dispatchPanelCommand(utterance: string): PanelCommandResult {
   const verb = words[0]?.toLowerCase() ?? '';
 
   // Color set: "turn the Flower of Life green" / "set Seeker Aura to blue".
+  // Dec 8, 2026 live failure: the old order resolved the PANEL first and
+  // returned handled:true with "couldn't find a panel" for ANY "make …"
+  // sentence whose last word was not a color — "Make a chess game" died
+  // here ("a chess" is not a panel, "game" is not a color) instead of
+  // reaching the builder. The color is now resolved FIRST: when the
+  // panel does not resolve AND the last word is not a color, this is
+  // not a color command at all (handled:false — fall through to the
+  // runtime). When the panel DOES resolve but the color is unknown, the
+  // honest refusal stays ("… isn't a color I can set").
   if (['turn', 'set', 'change', 'make'].includes(verb) && words.length >= 3) {
     const colorWord = words[words.length - 1];
     let panelWords = words.slice(1, -1);
@@ -137,10 +168,11 @@ export function dispatchPanelCommand(utterance: string): PanelCommandResult {
     if (panelWords[panelWords.length - 1]?.toLowerCase() === 'to') panelWords = panelWords.slice(0, -1);
     const panelPhrase = panelWords.join(' ');
     const target = resolveTarget(panelPhrase);
+    const color = resolveColorName(colorWord);
     if (!target.id) {
+      if (!color) return { handled: false };
       return { handled: true, ok: false, action: 'set', reason: target.reason };
     }
-    const color = resolveColorName(colorWord);
     if (!color) {
       return {
         handled: true,

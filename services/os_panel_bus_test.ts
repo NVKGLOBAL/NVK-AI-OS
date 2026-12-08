@@ -177,6 +177,17 @@ check('a deleted panel is refused honestly by the dispatcher',
   })());
 check('an ordinary question is not a panel command (falls through to the model)',
   dispatchPanelCommand('what is the weather like today').handled === false);
+// Dec 8, 2026 live failure: "Make a chess game" (a built-in suggestion
+// chip) died in the dispatcher — "make" is a color verb, so the color
+// branch read "a chess" as a panel and "game" as a color and refused
+// with "I couldn't find a panel called 'a chess'" before the runtime
+// ever saw it. A build request is not a panel command.
+check('"Make a chess game" is not a panel command (falls through to the builder)',
+  dispatchPanelCommand('Make a chess game').handled === false);
+check('"build me a todo tracker app" is not a panel command',
+  dispatchPanelCommand('build me a todo tracker app').handled === false);
+check('"make a paper plane" is not a panel command (unknown panel + not a color)',
+  dispatchPanelCommand('make a paper plane').handled === false);
 check('close command works through the dispatcher',
   (() => {
     const r = dispatchPanelCommand('close the Flower of Life panel');

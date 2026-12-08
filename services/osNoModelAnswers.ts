@@ -70,11 +70,50 @@ export function tryAnswerMath(utterance: string): string | null {
  * asks for a current price / latest information, or the intent engine
  * classifies it as web_research. (A math question is not a search question:
  * "what is 7+8?" classifies as calculation, not web_research.)
+ *
+ * Dec 8, 2026 live failure: the old rule fired on the bare word
+ * "research", so "Research commercial solar in Texas and create a
+ * supporting document" was answered here as a generic search and the
+ * runtime never ran — no document was ever created, even though
+ * IntentEngine classifies that prompt as research_report. A request
+ * that asks for a report/document is NOT a bare search question: it
+ * falls through to the runtime's research.report pipeline.
  */
 export function isSearchQuestion(utterance: string): boolean {
+  const intent = intentEngine.classify(utterance).intent;
+  if (intent === 'research_report' || intent === 'document_generation') return false;
   if (/\b(search|research|find|look up|lookup)\b/i.test(utterance)) return true;
   if (/\b(current price|price of|latest|news about|weather)\b/i.test(utterance)) return true;
-  return intentEngine.classify(utterance).intent === 'web_research';
+  return intent === 'web_research';
+}
+
+/**
+ * Decode the HTML entities search providers return in titles/snippets
+ * (DuckDuckGo HTML serves &#039; etc.). Dec 8, 2026 live failure: the
+ * research answer showed raw "&#039;" in the chat. Pure string work —
+ * no DOM, so it runs in Node tests too. &amp; is decoded last so an
+ * encoded "&amp;#039;" does not double-decode.
+ */
+export function decodeHtmlEntities(s: string): string {
+  return s
+    .replace(/&#(\d+);/g, (_m, n: string) => {
+      const code = Number(n);
+      return Number.isFinite(code) && code > 0 && code < 0x110000
+        ? String.fromCodePoint(code)
+        : _m;
+    })
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, n: string) => {
+      const code = parseInt(n, 16);
+      return Number.isFinite(code) && code > 0 && code < 0x110000
+        ? String.fromCodePoint(code)
+        : _m;
+    })
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&');
 }
 
 export interface SearchAnswer {
@@ -110,12 +149,15 @@ export async function answerSearchQuestion(query: string): Promise<SearchAnswer>
         results: 0,
       };
     }
-    const lines = results.slice(0, 5).map(
+    const shown = results.slice(0, 5);
+    const lines = shown.map(
       (r: any) =>
-        `• ${r.title} — ${r.source}\n  ${r.url}${r.snippet ? `\n  ${r.snippet}` : ''}`
+        `• ${decodeHtmlEntities(String(r.title ?? ''))} — ${decodeHtmlEntities(String(r.source ?? ''))}\n  ${r.url}${r.snippet ? `\n  ${decodeHtmlEntities(String(r.snippet))}` : ''}`
     );
+    const showing =
+      results.length > shown.length ? `, showing the first ${shown.length}` : '';
     return {
-      reply: `Web search for "${query}" — ${results.length} real source${results.length === 1 ? '' : 's'}:\n${lines.join('\n')}`,
+      reply: `Web search for "${query}" — ${results.length} real source${results.length === 1 ? '' : 's'}${showing}:\n${lines.join('\n')}`,
       results: results.length,
     };
   } catch (e: any) {
