@@ -74,11 +74,22 @@ export class IntentEngine {
       intent = 'messaging';
       objective = prompt;
     } 
-    // 8. Software Generation (e.g. "Make a chess game")
-    else if (p.includes('chess game') || p.includes('build an app') || p.includes('make a game') || p.includes('write code')) {
+    // 8. Software Generation (e.g. "Make a chess game", "Build me a timer app")
+    // Builder upgrade (Dec 8, 2026): the old rule only matched four
+    // exact phrases, so most app requests ("build me a pomodoro timer
+    // app") fell through to `unknown` and the builder never ran — the
+    // user saw "I don't have a tool for that yet". A build verb plus
+    // an app-like noun routes here. The noun list deliberately
+    // excludes document/deck/presentation (rule 9 owns those) and
+    // picture/image (rule 4 owns those).
+    else if (
+      p.includes('chess game') ||
+      p.includes('write code') ||
+      /\b(build|make|create|code|program|develop)\b.{0,40}\b(app|application|game|website|web app|tool|tracker|timer|calculator|dashboard|chess|todo)\b/.test(p)
+    ) {
       intent = 'software_generation';
       objective = prompt;
-    } 
+    }
     // 9. Workflows & Research
     // Slice 7: the hardcoded Texas-solar rule is removed. The old rule
     // routed ANY research mentioning "commercial solar" OR "texas" OR

@@ -390,6 +390,11 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
         spawnAppId = 'NexusBrowser';
       } else if (runtimeResponse.intent === 'document_generation') {
         spawnAppId = 'DocumentWorkspace';
+      } else if (runtimeResponse.intent === 'software_generation') {
+        // Builder upgrade (Dec 8, 2026): a built app opens the App
+        // Preview panel, where it renders live. Before this, the
+        // intent had no spawn target — the "app" went nowhere.
+        spawnAppId = 'AppPreviewPanel';
       } else if (runtimeResponse.intent === 'tool_execution') {
         spawnAppId = 'NexusTerminal';
       }

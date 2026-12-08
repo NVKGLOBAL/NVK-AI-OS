@@ -107,14 +107,15 @@ check('setSeekerAura service writes the same aura state',
   })());
 
 console.log('OS panel inventory:');
-// 76 panels: 81 since the 2026-12-05 media-engine deploy added
+// 77 panels: 81 since the 2026-12-05 media-engine deploy added
 // MediaStudioPanel, minus the 5 dead panels deleted in the catch-up
-// (Calendar, Email, Messaging, Drift Archive, Drift Differential).
+// (Calendar, Email, Messaging, Drift Archive, Drift Differential),
+// plus AppPreviewPanel added by the Dec 8, 2026 builder upgrade.
 // Count is exact on purpose: a drift here means a panel was added
 // or dropped without the inventory test being told.
 const panels = listOsPanels();
-check('listPanels covers all 76 panels in PANEL_DEFINITIONS',
-  panels.length === PANEL_DEFINITIONS.length && panels.length === 76,
+check('listPanels covers all 77 panels in PANEL_DEFINITIONS',
+  panels.length === PANEL_DEFINITIONS.length && panels.length === 77,
   `got ${panels.length}, definitions ${PANEL_DEFINITIONS.length}`);
 check('exactly 0 dead panels, matching DEAD_PANEL_IDS',
   panels.filter((p) => p.status === 'dead').length === 0

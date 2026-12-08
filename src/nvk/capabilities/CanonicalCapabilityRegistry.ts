@@ -54,6 +54,7 @@ import { eventBus } from '../../../services/EventBus';
 import { evaluateMathExpression } from '../../../lib/mathEvaluator';
 import { searchWeb } from '../../../lib/webSearch';
 import { generateImage, resolveDisplayUrl } from '../../../lib/imageGeneration';
+import { buildApp, readCloudEnabled } from '../../../services/appBuilder';
 import { documentStore } from '../../../services/DocumentStore';
 import { runReasoningAnalysis, isReasoningLLMConnected } from '../../../lib/reasoning/reasoningService';
 import type {
@@ -1027,7 +1028,17 @@ unifiedCapabilityRegistry.register(
   true
 );
 
-// B8. Software Generation (Chess game, etc.)
+// B8. Software Generation (Chess game, etc.) — the real builder
+// (Dec 8, 2026 upgrade). The old implementation emitted the same
+// 386-character canned React template for every prompt and reported
+// `verified: true` — a chess game that was only a heading. Now the
+// prompt goes through services/appBuilder: a verified offline
+// template when one matches (chess, todo, calculator), otherwise the
+// CODEXA cloud gateway with strict validation and one repair retry.
+// A failure THROWS an honest error (the runtime marks the run failed)
+// instead of creating a fake artifact. The artifact is type 'app' and
+// carries its engine in metadata, so the App Preview panel can show
+// exactly what made it.
 unifiedCapabilityRegistry.register(
   {
     id: 'software.generate',
@@ -1035,34 +1046,49 @@ unifiedCapabilityRegistry.register(
     description: 'Generate complete code projects and apps',
     category: 'creation',
     available: true,
-    executor: 'artifactRegistry.create',
+    executor: 'appBuilder.buildApp',
     requiresPermission: false,
     requiresConfirmation: false,
-    verificationMethod: 'artifact_existence_check',
+    verificationMethod: 'app_validation',
     execute: async (input) => {
       const topic = input?.topic || input?.objective || 'Software Project';
-      const content = `// Generated Code Project for: ${topic}\n\nimport React from 'react';\n\nexport default function App() {\n  return (\n    <div className="p-8 bg-zinc-950 text-white min-h-screen">\n      <h1 className="text-2xl font-bold">${topic}</h1>\n      <p className="mt-4">Interactive workspace initialized successfully.</p>\n    </div>\n  );\n}`;
-      const artifactId = `art-code-${Date.now()}`;
+      const built = await buildApp(topic, { cloudEnabled: readCloudEnabled() });
+      const artifactId = `art-app-${Date.now()}`;
 
       artifactRegistry.createArtifact({
         id: artifactId,
-        title: topic,
-        type: 'document',
+        title: built.title,
+        type: 'app',
         createdAt: new Date().toISOString(),
         taskId: 'current',
         status: 'created',
-        content
+        content: built.html,
+        metadata: {
+          engine: built.engine,
+          templateId: built.templateId,
+          features: built.features,
+          deployable: true,
+          tier: built.tier,
+          model: built.model,
+        },
       });
       nvkEventBus.publish({ type: 'artifact.created', artifactId });
 
       return {
         artifactId,
-        message: `Software project "${topic}" generated and verified as workspace artifact.`,
-        evidence: [{ type: 'artifact_created', timestamp: Date.now(), reference: artifactId, metadata: { topic } }],
-        verified: true
+        message: `Built "${built.title}" — ${built.engineLabel}. Open App Preview to use it, download it, or deploy it to GitHub.`,
+        evidence: [
+          {
+            type: 'artifact_created',
+            timestamp: Date.now(),
+            reference: artifactId,
+            metadata: { topic, engine: built.engine, templateId: built.templateId },
+          },
+        ],
+        verified: true,
       };
     },
-    verify: async (input, result) => !!result && !!result.artifactId
+    verify: async (input, result) => !!result && result.verified === true && !!result.artifactId,
   },
   true
 );

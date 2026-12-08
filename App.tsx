@@ -94,6 +94,7 @@ import GlyphPanel from './components/panels/GlyphPanel';
 import ClusterConfigPanel from './components/panels/ClusterConfigPanel';
 import NVKVoiceOrchestratorPanel from './components/panels/NVKVoiceOrchestratorPanel';
 import { DocumentWorkspace } from './components/panels/DocumentWorkspace';
+import { AppPreviewPanel } from './components/panels/AppPreviewPanel';
 import { WorkflowWorkspace } from './components/panels/WorkflowWorkspace';
 import { SubAgentConstellation } from './components/panels/SubAgentConstellation';
 import { NVKCommandLayer } from './components/spatial/NVKCommandLayer';
@@ -1752,6 +1753,8 @@ const mockShatterpointData = {
         return wrapInProviders(<FileSystemPanel />);
       case 'DocumentWorkspace':
         return wrapInProviders(<DocumentWorkspace initialData={nvkCustomDocData} initialTitle="NVK Global — Living Intelligence OS" />);
+      case 'AppPreviewPanel':
+        return wrapInProviders(<AppPreviewPanel />);
       case 'WorkflowWorkspace':
         return wrapInProviders(<WorkflowWorkspace workflow={activeNVKWorkflow || undefined} onUpdateWorkflow={setActiveNVKWorkflow} />);
       case 'SubAgentConstellation':
