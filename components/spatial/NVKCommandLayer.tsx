@@ -31,6 +31,193 @@ import { latestLiveEventLine, shouldAutofocusInput, clampConsolePosition, HEADER
 import { tryAnswerMath, isSearchQuestion, answerSearchQuestion, needsNoModelReply, NO_MODEL_REPLY, GATEWAY_OFFLINE_REPLY, stripEvidenceFromBrainText, BRAIN_NO_CLAIMS_INSTRUCTION } from '../../services/osNoModelAnswers';
 import { intentEngine } from '../../src/nvk/intent/IntentEngine';
 
+// ---------------------------------------------------------------
+// Round 12 (Dec 9, 2026) — phone-layout layout contract.
+//
+// The round-11 live test (640px, real device) failed phone layout
+// in five ways; the console owns three of them. The geometry below
+// is the single source of truth for the console's size and dock
+// positions, so the rules are unit-testable (see
+// services/os_round12_layout_test.ts) instead of living only in
+// className strings.
+//
+// (a) DISMISSED PILL vs LATTICE MANAGER. The Lattice capsule
+// (PanelManager.tsx, read-only here) docks bottom-right on phones
+// at bottom 140px, ~150px wide, ~30px tall. The dismissed-console
+// pill sat at right-3 bottom 132px, 44px tall — the same right edge
+// and the same vertical band (132–176 vs 140–170), so they
+// overlapped in every view. On phones the pill now docks LEFT
+// (max-md:left-3); desktop keeps right-3, where the capsule sits
+// lower (bottom 96px, top edge ~126px from the bottom) and the pill
+// clears it by 6px.
+//
+// (b) DRIFT. clampConsolePosition (lib/mobileWorkspace) assumes a
+// 320px-wide / 100px-tall sheet (maxX = width - 320, maxY =
+// height - 100). The real floating sheet is 480px wide
+// (sm:w-[480px]) and up to 45dvh tall, so a position "clamped in
+// bounds" could still hang ~160px off the right edge at 640px (a
+// stale position persisted from a wider viewport) with its bottom
+// below the viewport — and nothing re-clamped it on open, only on
+// drag/reset. Only "Reset to Top-Left" (x=24, y=72) brought it
+// back, because only the reset re-anchored it. The sheet-aware
+// clamp below is the second pass: the sheet itself must fit.
+// The mobile bottom sheet has no free position at all — its
+// left-edge clipping came from inside: the chat column sets
+// overflow-y-auto, which computes overflow-x to auto, so a long
+// unbroken token (an Evidence URL in a generation reply) widened
+// the column and left it panned sideways, and the feed's
+// truncate span had no min-w-0 so a long event line did the same.
+// Both are fixed at the markup below (overflow-x-hidden,
+// min-w-0, break-words), and the auto-scroll effect now also
+// resets scrollLeft on every new message.
+//
+// (c) TABS. In Split on a phone the bed's tab row sits at
+// header (~65px) + 32vh stage (220–360px) + node carousel (~57px)
+// + workspace header (48px) + tab row (~36px) — its bottom edge is
+// ~425–530px from the top. A 45dvh bottom sheet's top edge lands
+// inside that band at phone heights, so it covers the tabs. The
+// mobile-Split cap below keeps the sheet's top edge ~25px below
+// the tab row at every viewport height from 600px to 1000px; other
+// mobile modes keep 45dvh (no tab row there), and the desktop
+// desk/split formula from round 11 is unchanged.
+export const CONSOLE_SHEET_WIDTH_PX = 480;
+export const CONSOLE_SHEET_MARGIN_PX = 8;
+
+/** Sheet width for the floating console — matches its classes:
+    w-[92vw] below sm, sm:w-[480px] at/above 640px, max-w-[94vw]. */
+export function consoleSheetWidthPx(viewportWidth: number): number {
+  if (!Number.isFinite(viewportWidth) || viewportWidth <= 0) return CONSOLE_SHEET_WIDTH_PX;
+  if (viewportWidth < 640) return Math.round(viewportWidth * 0.92);
+  return CONSOLE_SHEET_WIDTH_PX;
+}
+
+/**
+ * Sheet-aware clamp for the floating console position. First pass is
+ * clampConsolePosition (header clearance, viewport floor); second
+ * pass keeps the whole sheet — its real width and its real height —
+ * inside the viewport with an 8px margin. Non-finite values fall
+ * back to the top-left default, below the header.
+ */
+export function clampConsolePositionToSheet(
+  pos: { x: number; y: number },
+  viewport: { width: number; height: number },
+  sheetHeightPx: number,
+): { x: number; y: number } {
+  const base = clampConsolePosition(pos, viewport);
+  const sheetWidth = consoleSheetWidthPx(viewport.width);
+  const height =
+    Number.isFinite(sheetHeightPx) && sheetHeightPx > 0
+      ? sheetHeightPx
+      : Math.round(viewport.height * 0.45);
+  const maxX = Math.max(
+    CONSOLE_SHEET_MARGIN_PX,
+    viewport.width - sheetWidth - CONSOLE_SHEET_MARGIN_PX,
+  );
+  const maxY = Math.max(
+    HEADER_CLEARANCE_PX,
+    viewport.height - height - CONSOLE_SHEET_MARGIN_PX,
+  );
+  return {
+    x: Math.min(Math.max(CONSOLE_SHEET_MARGIN_PX, base.x), maxX),
+    y: Math.min(Math.max(HEADER_CLEARANCE_PX, base.y), maxY),
+  };
+}
+
+/**
+ * Mobile-Split expanded-sheet cap (CSS). Applied as a class on the
+ * sheet (see the motion.div className) — NOT as an inline style:
+ * a headless render (Dec 9, 2026) proved framer-motion drops the
+ * complex min()/calc() value from the style prop (the card's style
+ * attribute came back "opacity: 1; transform: none;" with no
+ * max-height, computed 360px = 45dvh), while the same value as a
+ * Tailwind class generates and applies. NOTE: this refines the
+ * round-11 pin ("mobile console keeps the round-9 45dvh cap") —
+ * mobile keeps 45dvh EXCEPT Split, which needs the shorter cap per
+ * the round-11 live test; that pin needs updating (coordinator).
+ *
+ * Calibration (measured in the headless render, 640x800): the tab
+ * strip's bottom edge sits at 490px — overhead 234px above the
+ * 256px stage (65 header + 57 carousel + 12 frame padding + 48
+ * workspace header + 8 bed padding + 44 strip chrome). The first
+ * calibration (38dvh / 100dvh-460px, overhead estimated at 206px)
+ * left the sheet top at 488px — grazing the tabs by 2px. This
+ * formula keeps >=15px clearance at zero safe-area insets for
+ * viewport heights 600–1000px (min ~18px at 600px, ~35px at
+ * ~730px). The 120px floor keeps the cap valid on very short
+ * viewports; below ~550px height the bed itself does not fit, so
+ * the tabs cannot be cleared by any cap there. Large notch insets
+ * (top + bottom) squeeze the clearance further — the live phone
+ * test is the authority there.
+ */
+export const MOBILE_SPLIT_CONSOLE_MAX_H_CSS = 'max(120px,min(30dvh,calc(100dvh-510px)))';
+
+/**
+ * Inline-style twin of MOBILE_SPLIT_CONSOLE_MAX_H_CSS, for
+ * Workspace2D's bottom-padding reservation. The class constant must
+ * stay unspaced (Tailwind arbitrary values cannot contain literal
+ * spaces), but an inline style goes through the CSS parser, where
+ * `calc(100dvh-510px)` is INVALID — the unspaced minus tokenizes as
+ * a negative dimension, not subtraction, so the whole declaration is
+ * silently dropped: a headless-shell test (Dec 9) showed the
+ * unspaced value assigning to an empty cssText while the spaced
+ * twin parses. That is why the bed reservation measured 136px
+ * (the class) instead of 264px even though the React state, the
+ * broadcast, and the mode were all correct (proven via the fiber
+ * probe: workspaceMode 'split', consoleExpanded true, style null).
+ * NEVER use the class constant in a style prop.
+ */
+export const MOBILE_SPLIT_CONSOLE_MAX_H_INLINE = 'max(120px, min(30dvh, calc(100dvh - 510px)))';
+
+/** Same cap in px, for tests: max(120, min(30dvh, 100dvh - 510px)). */
+export function mobileSplitConsoleCapPx(viewportHeightPx: number): number {
+  return Math.max(120, Math.min(Math.round(viewportHeightPx * 0.3), viewportHeightPx - 510));
+}
+
+/**
+ * Bottom edge of the Split bed's tab row, in px from the viewport
+ * top: 234px of fixed chrome (65 header + 57 node carousel + 12
+ * frame padding + 48 workspace header + 8 bed padding + 44 tab
+ * strip chrome) above the 32vh stage (220–360px). Measured in the
+ * headless render at 640x800: strip bottom 490px with a 256px
+ * stage, i.e. overhead 234px. The expanded sheet's top edge
+ * (viewport height - bottom offset - cap) must stay below this.
+ */
+export function splitTabRowBottomPx(viewportHeightPx: number): number {
+  const stage = Math.min(360, Math.max(220, Math.round(viewportHeightPx * 0.32)));
+  return 234 + stage;
+}
+
+export interface DockRect {
+  x: number;
+  /** Distance of the rect's bottom edge from the viewport bottom, px. */
+  yFromBottom: number;
+  width: number;
+  height: number;
+}
+
+/** Dismissed-console reopen pill rect (44×44, bottom 132px). */
+export function consolePillRect(viewportWidth: number): DockRect {
+  if (viewportWidth < 768) return { x: 12, yFromBottom: 132, width: 44, height: 44 };
+  return { x: viewportWidth - 12 - 44, yFromBottom: 132, width: 44, height: 44 };
+}
+
+/**
+ * Lattice Manager capsule rect (PanelManager.tsx — read-only here,
+ * numbers copied from its classes): mobile right-3, bottom 140px,
+ * ~150px wide, ~30px tall; desktop right-4, bottom 96px.
+ */
+export function latticeCapsuleRect(viewportWidth: number): DockRect {
+  if (viewportWidth < 768) return { x: viewportWidth - 12 - 150, yFromBottom: 140, width: 150, height: 30 };
+  return { x: viewportWidth - 16 - 150, yFromBottom: 96, width: 150, height: 30 };
+}
+
+export function dockRectsOverlap(a: DockRect, b: DockRect): boolean {
+  const xOverlap = a.x < b.x + b.width && b.x < a.x + a.width;
+  const yOverlap =
+    a.yFromBottom < b.yFromBottom + b.height && b.yFromBottom < a.yFromBottom + a.height;
+  return xOverlap && yOverlap;
+}
+
 interface NVKCommandLayerProps {
   orbState: NVKOrbState;
   onSetOrbState: (state: NVKOrbState) => void;
@@ -123,7 +310,10 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
         // paints above the console (z-[1095]), so a top of 24px hid the
         // header row under the top bar on every fresh load in
         // Universe/Split. The default below the header matches it.
-        if (saved) return clampConsolePosition(JSON.parse(saved), { width: window.innerWidth, height: window.innerHeight });
+        // Round 12 (Dec 9, 2026): the clamp is sheet-aware — a
+        // position persisted from a wider viewport must also keep
+        // the 480px sheet itself inside this viewport.
+        if (saved) return clampConsolePositionToSheet(JSON.parse(saved), { width: window.innerWidth, height: window.innerHeight }, Math.round(window.innerHeight * 0.45));
       } catch (e) {}
       if (window.innerWidth < 768) {
         return { x: 12, y: 56 };
@@ -242,11 +432,13 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
     if (!isDraggingRef.current) return;
     const deltaX = e.clientX - dragStartRef.current.startX;
     const deltaY = e.clientY - dragStartRef.current.startY;
-    // Same clamp as the stored-value path (clampConsolePosition) — one
-    // rule for every position the console can take.
-    setPosition(clampConsolePosition(
+    // Same clamp as the stored-value path — one rule for every
+    // position the console can take. Round 12: sheet-aware, so a
+    // drag can never push the 480px sheet off the viewport.
+    setPosition(clampConsolePositionToSheet(
       { x: dragStartRef.current.posX + deltaX, y: dragStartRef.current.posY + deltaY },
-      { width: window.innerWidth, height: window.innerHeight }
+      { width: window.innerWidth, height: window.innerHeight },
+      isMinimized ? 120 : Math.round(window.innerHeight * 0.45)
     ));
   };
 
@@ -262,7 +454,13 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
   const handleResetPosition = () => {
     // Fix round 2 (2026-11-28): "Top-Left" is below the header bar —
     // the old {24, 24} reset put the header row back under the top bar.
-    const defaultPos = { x: 24, y: HEADER_CLEARANCE_PX };
+    // Round 12: the reset also runs through the sheet-aware clamp, so
+    // it is the guaranteed in-bounds anchor on every viewport.
+    const defaultPos = clampConsolePositionToSheet(
+      { x: 24, y: HEADER_CLEARANCE_PX },
+      { width: window.innerWidth, height: window.innerHeight },
+      Math.round(window.innerHeight * 0.45),
+    );
     setPosition(defaultPos);
     // Dec 8, 2026 (live failure #5): Reset re-docks a Desk-mode
     // console that was undocked by dragging.
@@ -290,6 +488,13 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
   useEffect(() => {
     if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
+      // Round 12 (Dec 9, 2026, live failure #2): the chat column is
+      // vertically scrollable, so its horizontal overflow computes to
+      // auto — a long unbroken token (an Evidence URL in a generation
+      // reply) could leave it panned sideways, clipping bubbles at
+      // the left edge after a generation task. Never carry a
+      // horizontal pan across a new message.
+      scrollContainerRef.current.scrollLeft = 0;
     }
   }, [history, activitySteps]);
 
@@ -368,6 +573,12 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
   // top of the NODES strip — the live test found it covering the
   // strip's left end, and clicks on the strip hit the console.
   const isDeskMode = !isMobile && (workspaceMode === 'grid' || workspaceMode === '2d' || workspaceMode === 'split');
+  // Round 12 (Dec 9, 2026, live failure #3): mobile Split is the
+  // binding case for the tab row — the 32vh stage + node carousel
+  // push the bed's tab row to ~430px, so a 45dvh bottom sheet covers
+  // it. Mobile Split gets the short cap (see
+  // MOBILE_SPLIT_CONSOLE_MAX_H_CSS); other mobile modes keep 45dvh.
+  const isMobileSplit = isMobile && workspaceMode === 'split';
   useEffect(() => {
     if (isDeskMode) {
       setIsMinimized(true);
@@ -378,8 +589,10 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
     // viewport, so a stale value can never leave the header above the
     // screen. Returns the previous object when already in bounds, so
     // this never forces a re-render on its own.
+    // Round 12: sheet-aware — the sheet itself must fit, not just
+    // its top-left corner.
     setPosition((prev) => {
-      const clamped = clampConsolePosition(prev, { width: window.innerWidth, height: window.innerHeight });
+      const clamped = clampConsolePositionToSheet(prev, { width: window.innerWidth, height: window.innerHeight }, Math.round(window.innerHeight * 0.45));
       return clamped.x === prev.x && clamped.y === prev.y ? prev : clamped;
     });
   }, [isDeskMode]);
@@ -387,17 +600,37 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
   // Fix round (2026-11-27): same re-clamp when the viewport itself
   // shrinks while floating — a resize must never push the header
   // off-screen either. Docked/mobile modes skip it (no floating top).
+  // Round 12: sheet-aware, and it runs immediately on (re)subscribe
+  // — crossing back from a phone width must never restore a stale
+  // desktop position that hangs the 480px sheet off the viewport.
   useEffect(() => {
     if (isDeskMode || isMobile) return;
-    const onResize = () => {
+    const reClamp = () => {
       setPosition((prev) => {
-        const clamped = clampConsolePosition(prev, { width: window.innerWidth, height: window.innerHeight });
+        const clamped = clampConsolePositionToSheet(prev, { width: window.innerWidth, height: window.innerHeight }, Math.round(window.innerHeight * 0.45));
         return clamped.x === prev.x && clamped.y === prev.y ? prev : clamped;
       });
     };
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    reClamp();
+    window.addEventListener('resize', reClamp);
+    return () => window.removeEventListener('resize', reClamp);
   }, [isDeskMode, isMobile]);
+
+  // Round 12 (Dec 9, 2026, live failure #2): clamp to viewport on
+  // OPEN — a position that was legal in another mode or viewport (or
+  // persisted from a wider screen) is pulled back inside the sheet's
+  // own bounds the moment the console expands, not only on
+  // drag/reset. Floating modes only; the docked/mobile sheets carry
+  // no free position. Clamp on open — the live test's drift showed
+  // up on every new generation task, and only Reset fixed it.
+  useEffect(() => {
+    if (isMinimized || isMobile) return;
+    if (isDeskMode && !isUndocked) return;
+    setPosition((prev) => {
+      const clamped = clampConsolePositionToSheet(prev, { width: window.innerWidth, height: window.innerHeight }, Math.round(window.innerHeight * 0.45));
+      return clamped.x === prev.x && clamped.y === prev.y ? prev : clamped;
+    });
+  }, [isMinimized, isMobile, isDeskMode, isUndocked]);
 
   // Round-3 (2026-11-27): broadcast the expanded state so the 3D HUD
   // can hide while the console is expanded on phones (same window-event
@@ -908,11 +1141,19 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
   // it. It now sits at 132px — 12px clear of the dock's top edge —
   // a spacing fix, not a z-index change: the dock keeps priority
   // (z-1100 over the pill's z-1095) by design.
+  // Round 12 (Dec 9, 2026, live failure #1): on phones bottom 132px
+  // is exactly the Lattice Manager capsule's band (PanelManager:
+  // bottom 140px, ~30px tall, right-3) — same right edge, same
+  // vertical band, so the pill covered the capsule in every view.
+  // The capsule owns the right side on phones; the pill docks LEFT
+  // below 768px (max-md:left-3). Desktop keeps right-3: the desktop
+  // capsule sits at bottom 96px with its top edge ~126px from the
+  // bottom, so the pill at 132px clears it.
   if (dismissed) {
     return (
       <button
         onClick={() => setDismissed(false)}
-        className="fixed z-[1095] right-3 bottom-[132px] w-11 h-11 rounded-full bg-slate-950/90 border border-cyan-500/40 text-cyan-300 font-mono text-xs font-bold shadow-[0_0_20px_rgba(0,229,255,0.25)] flex items-center justify-center"
+        className="fixed z-[1095] right-3 bottom-[132px] max-md:left-3 max-md:right-auto w-11 h-11 rounded-full bg-slate-950/90 border border-cyan-500/40 text-cyan-300 font-mono text-xs font-bold shadow-[0_0_20px_rgba(0,229,255,0.25)] flex items-center justify-center"
         title="Open NVK console"
         aria-label="Open NVK console"
       >
@@ -993,12 +1234,29 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
           edge is documented, not fixed. Mobile keeps 45dvh (round 9,
           passed); immersive/undocked desktop caps at 45dvh, closing
           the previously uncapped hole — the sheet is draggable and
-          its collapse button is in its header there. */}
+          its collapse button is in its header there.
+          Round 12 (Dec 9, 2026, live failure #3): the round-11 live
+          test at 640px showed the phone sheet at 45dvh ALSO covers
+          the panel tabs in Split — the 32vh stage + node carousel
+          push the bed's tab row to ~490px at 800px height (measured
+          in the headless render), and a 45dvh sheet's top edge lands
+          inside it. Mobile Split caps at
+          max(120px, min(30dvh, 100dvh − 510px))
+          (MOBILE_SPLIT_CONSOLE_MAX_H_CSS) as a class on this
+          element, so the sheet's top edge stays >=15px below the
+          tab row from 600px to 1000px viewport height. Other mobile
+          modes keep 45dvh (no tab row there).
+          Workspace2D reserves the same height as bottom padding
+          while the sheet is open, so panel content does not sit
+          under it either. Do NOT move this cap to an inline style:
+          a headless render proved motion drops complex min()/calc()
+          values from the style prop — the class is the mechanism
+          that actually applies. */}
       <motion.div 
         initial={{ opacity: 0, y: -20, scale: 0.96 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ duration: 0.3, ease: 'easeOut' }}
-        className={`pointer-events-auto ${isMobile && !isMinimized ? 'bg-slate-950' : 'bg-slate-950/92'} backdrop-blur-2xl border border-cyan-500/40 rounded-2xl p-3.5 shadow-[0_0_50px_rgba(0,229,255,0.25)] flex flex-col gap-2.5 relative overflow-x-hidden ${!isMinimized ? (isMobile ? 'max-h-[45dvh] overflow-y-auto' : isDeskMode && !isUndocked ? 'max-h-[max(160px,calc(68dvh-384px))] overflow-y-auto' : 'max-h-[45dvh] overflow-y-auto') : 'overflow-hidden'}`}
+        className={`pointer-events-auto ${isMobile && !isMinimized ? 'bg-slate-950' : 'bg-slate-950/92'} backdrop-blur-2xl border border-cyan-500/40 rounded-2xl p-3.5 shadow-[0_0_50px_rgba(0,229,255,0.25)] flex flex-col gap-2.5 relative overflow-x-hidden ${!isMinimized ? (isMobile ? (isMobileSplit ? 'max-h-[max(120px,min(30dvh,calc(100dvh-510px)))] overflow-y-auto' : 'max-h-[45dvh] overflow-y-auto') : isDeskMode && !isUndocked ? 'max-h-[max(160px,calc(68dvh-384px))] overflow-y-auto' : 'max-h-[45dvh] overflow-y-auto') : 'overflow-hidden'}`}
       >
         {/* Subtle Cyber Glow Line */}
         <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-cyan-400 to-transparent opacity-80" />
@@ -1126,7 +1384,15 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
                   whole sheet. */}
               <div 
                 ref={scrollContainerRef}
-                className={isMobile && !isMinimized ? 'max-h-[46dvh] overflow-y-auto space-y-2 pr-1 custom-scrollbar text-xs' : 'max-h-36 sm:max-h-64 overflow-y-auto space-y-2 pr-1 custom-scrollbar text-xs'}
+                // Round 12 (Dec 9, 2026, live failure #2): overflow-x-hidden
+                // — overflow-y-auto alone computes overflow-x to auto, so
+                // a long unbroken token widened this column and left it
+                // panned sideways, clipping bubbles at the left edge.
+                // Round 12 (live failure #3): in mobile Split the sheet
+                // is capped short to clear the tab row, so the chat
+                // column caps at 20dvh there (46dvh elsewhere on phones)
+                // to keep the input reachable.
+                className={isMobile && !isMinimized ? (isMobileSplit ? 'max-h-[20dvh] overflow-x-hidden overflow-y-auto space-y-2 pr-1 custom-scrollbar text-xs min-w-0' : 'max-h-[46dvh] overflow-x-hidden overflow-y-auto space-y-2 pr-1 custom-scrollbar text-xs min-w-0') : 'max-h-36 sm:max-h-64 overflow-x-hidden overflow-y-auto space-y-2 pr-1 custom-scrollbar text-xs min-w-0'}
               >
                 {history.map((msg, idx) => (
                   <div 
@@ -1139,16 +1405,22 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
                       </div>
                     )}
                     <div 
-                      className={`p-2.5 rounded-xl max-w-[85%] leading-relaxed ${
+                      // Round 12 (Dec 9, 2026, live failure #2): min-w-0
+                      // so this flex item can actually shrink, and
+                      // break-words on the text so a long unbroken
+                      // token (Evidence URL) wraps instead of widening
+                      // the bubble past the sheet and clipping it at
+                      // the left edge.
+                      className={`p-2.5 rounded-xl max-w-[85%] min-w-0 leading-relaxed ${
                         msg.role === 'user' 
                           ? 'bg-cyan-500/20 border border-cyan-400/40 text-cyan-100 font-mono text-[11px]' 
                           : 'bg-slate-900/80 border border-slate-800 text-slate-200 font-sans text-xs'
                       }`}
                     >
-                      <div className="whitespace-pre-wrap">{msg.text}</div>
+                      <div className="whitespace-pre-wrap break-words">{msg.text}</div>
                       {msg.actionSummary && (
-                        <div className="mt-1.5 pt-1.5 border-t border-cyan-500/20 text-[9px] font-mono text-cyan-300 flex items-center gap-1">
-                          <Activity className="w-3 h-3 text-cyan-400" /> Action: {msg.actionSummary}
+                        <div className="mt-1.5 pt-1.5 border-t border-cyan-500/20 text-[9px] font-mono text-cyan-300 flex items-center gap-1 min-w-0">
+                          <Activity className="w-3 h-3 text-cyan-400 shrink-0" /> <span className="min-w-0 break-words">Action: {msg.actionSummary}</span>
                         </div>
                       )}
                       {msg.buttons && msg.buttons.length > 0 && (
@@ -1225,9 +1497,12 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
                     <div className="text-[10px] text-slate-500">Nothing yet — ask NVK something.</div>
                   ) : (
                     liveEvents.slice(-4).map((ev, i) => (
-                      <div key={`${ev.time}-${i}`} className="flex items-baseline gap-2 text-[10px] text-slate-400">
+                      // Round 12 (Dec 9, 2026, live failure #2): truncate
+                      // without min-w-0 never shrinks inside a flex row
+                      // — a long event line widened the column instead.
+                      <div key={`${ev.time}-${i}`} className="flex items-baseline gap-2 text-[10px] text-slate-400 min-w-0">
                         <span className="text-slate-600 font-mono shrink-0">{ev.time}</span>
-                        <span className="truncate">{ev.text}</span>
+                        <span className="truncate min-w-0">{ev.text}</span>
                       </div>
                     ))
                   )}
@@ -1271,7 +1546,7 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
                   scrollbar, so they just looked cut off). On phones they
                   wrap to a second row so every chip is visible; desktop
                   keeps the single scrollable line. */}
-              <div className={isMobile ? 'flex flex-wrap items-center gap-1.5 py-1 select-none' : 'flex items-center gap-1.5 overflow-x-auto py-1 custom-scrollbar select-none'}>
+              <div className={isMobile ? 'flex flex-wrap items-center gap-1.5 py-1 select-none min-w-0' : 'flex items-center gap-1.5 overflow-x-auto py-1 custom-scrollbar select-none min-w-0'}>
                 <span className="text-[9px] uppercase tracking-wider text-slate-500 shrink-0 font-semibold">
                   Try asking:
                 </span>
@@ -1294,9 +1569,13 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
         </AnimatePresence>
 
         {/* Shard synthesis controls (defect 8) — hidden on the collapsed
-            mobile bar; they live in the expanded sheet. */}
-        {!(isMobile && isMinimized) && (
-        <div className="flex flex-wrap items-center gap-2">
+            mobile bar; they live in the expanded sheet.
+            Round 12 (Dec 9, 2026, live failure #3): hidden in mobile
+            Split too — the sheet there is capped short to clear the
+            tab row and has no room for this row; synthesis stays
+            available in immersive and on desktop. */}
+        {!(isMobile && isMinimized) && !isMobileSplit && (
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           <select
             value={shardVariant}
             onChange={(e) => setShardVariant(e.target.value as ShardVariant)}

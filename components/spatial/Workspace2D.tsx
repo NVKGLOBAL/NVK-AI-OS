@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Settings, Zap, Layout
 } from 'lucide-react';
 import { Cluster, PanelDefinition, WorkspaceMode } from '../../types';
 import { GlassmorphismSlider } from '../ui/GlassmorphismSlider';
 import { useIsMobile } from '../../lib/useIsMobile';
+import { MOBILE_SPLIT_CONSOLE_MAX_H_INLINE } from './NVKCommandLayer';
 import { version as PACKAGE_VERSION } from '../../package.json';
 
 interface Workspace2DProps {
@@ -73,6 +74,25 @@ export const Workspace2D: React.FC<Workspace2DProps> = ({
   // S5: one mobile breakpoint source (shared useIsMobile hook, <768px).
   const isMobile = useIsMobile();
   const [isMenuOpenOnMobile, setIsMenuOpenOnMobile] = useState(false);
+
+  // Round 12 (Dec 9, 2026, live failure #3): the expanded mobile
+  // console sheet is a bottom overlay — while it is open in Split
+  // the bed reserves its height as bottom padding so panel content
+  // does not sit under it. NVKCommandLayer already broadcasts
+  // 'nvk-console-state' (and window.__nvkConsoleExpanded) on every
+  // minimize toggle; the reservation tracks that broadcast.
+  const [consoleExpanded, setConsoleExpanded] = useState<boolean>(() =>
+    typeof window !== 'undefined' &&
+    (window as unknown as { __nvkConsoleExpanded?: boolean }).__nvkConsoleExpanded === true,
+  );
+  useEffect(() => {
+    const onState = (e: Event) => {
+      const detail = (e as CustomEvent<{ expanded?: boolean }>).detail;
+      if (typeof detail?.expanded === 'boolean') setConsoleExpanded(detail.expanded);
+    };
+    window.addEventListener('nvk-console-state', onState);
+    return () => window.removeEventListener('nvk-console-state', onState);
+  }, []);
 
   // Persist desk-config edits through App's single settings store.
   const updateConfig = (newSettings: Partial<WorkspaceConfig>) => {
@@ -227,6 +247,17 @@ export const Workspace2D: React.FC<Workspace2DProps> = ({
       className={`absolute inset-0 bg-slate-950 overflow-hidden flex flex-col select-none z-10 transition-colors duration-300 ${
         config.compactMode ? 'text-[11px]' : 'text-xs'
       } ${workspaceMode !== 'immersive' ? (isMobile ? 'pb-[136px]' : 'pb-[188px]') : ''}`}
+      // Round 12 (Dec 9, 2026, live failure #3): while the mobile
+      // Split console sheet is expanded, reserve its height (+24px
+      // gap) as bottom padding so panel content scrolls clear of it.
+      // Inline style overrides the 136px class above only in that
+      // state; the className ternary itself is untouched (pinned by
+      // os_split_panel_layer_test). Uses the INLINE twin of the cap
+      // (spaced calc) — the class constant's unspaced
+      // `calc(100dvh-510px)` is INVALID in a style prop and the
+      // browser silently drops the whole declaration (headless-proven
+      // Dec 9: the reservation measured 136px with correct state).
+      style={isMobile && workspaceMode === 'split' && consoleExpanded ? { paddingBottom: `calc(${MOBILE_SPLIT_CONSOLE_MAX_H_INLINE} + 24px)` } : undefined}
     >
       {/* Dynamic Customizable Wallpaper Overlay Backing */}
       <div className="absolute inset-0 pointer-events-none z-0 opacity-[0.09] transition-[color,background-color,border-color,text-decoration-color,fill,stroke,opacity,box-shadow,transform,translate,scale,rotate,filter,backdrop-filter] duration-500">
@@ -298,8 +329,15 @@ export const Workspace2D: React.FC<Workspace2DProps> = ({
             />
           ) : (
             <div className="flex items-center gap-2 min-w-0">
-              <span className={`font-mono text-[10px] md:text-xs font-semibold uppercase tracking-widest truncate ${themeClasses.text}`}>
-                {config.customTitle} // SAFE WORKSPACE <span className="text-slate-500 normal-case tracking-normal">v{PACKAGE_VERSION}</span>
+              {/* Round 12 (Dec 9, 2026, live failure #4): at 640px this
+                  read "NVK 3D O…" — the // SAFE WORKSPACE suffix plus
+                  the sm-breakpoint buttons (theme circles, Activate 3D
+                  Matrix) crowded the title to ~60px. The suffix hides
+                  below md (the name itself fits), and the full text
+                  stays available as a tooltip. The sm: buttons below
+                  move to md: for the same reason. */}
+              <span className={`font-mono text-[10px] md:text-xs font-semibold uppercase tracking-widest truncate ${themeClasses.text}`} title={`${config.customTitle} // SAFE WORKSPACE v${PACKAGE_VERSION}`}>
+                {config.customTitle} <span className="hidden md:inline">// SAFE WORKSPACE <span className="text-slate-500 normal-case tracking-normal">v{PACKAGE_VERSION}</span></span>
               </span>
               <button 
                 onClick={() => {
@@ -316,8 +354,10 @@ export const Workspace2D: React.FC<Workspace2DProps> = ({
         
         {/* Quick Customizer buttons and Mode Toggles */}
         <div className="flex items-center gap-2.5 shrink-0">
-          {/* Quick theme circles inside header */}
-          <div className="hidden sm:flex items-center gap-1.5 border-r border-white/5 pr-3 mr-2">
+          {/* Quick theme circles inside header — Round 12: md:, not sm:
+              at exactly 640px (the live-test width) sm: already applied
+              and the circles ate ~130px of title room. */}
+          <div className="hidden md:flex items-center gap-1.5 border-r border-white/5 pr-3 mr-2">
             {(['emerald', 'cyan', 'amber', 'amethyst', 'crimson', 'cyberpunk', 'monochrome'] as const).map(t => (
               <button
                 key={t}
@@ -384,13 +424,15 @@ export const Workspace2D: React.FC<Workspace2DProps> = ({
 
           {/* Switch matrix mode button — hidden on phones (round 9):
               the mode switch lives in the header menu there, and this
-              wide button was part of the 640px header overflow. */}
+              wide button was part of the 640px header overflow.
+              Round 12: md:, not sm: — at exactly 640px sm: applied and
+              the button ate ~150px of title room ("NVK 3D O…"). */}
           <button
             onClick={() => {
               setWorkspaceMode('immersive');
               showAlert("Powering Up 3D WebGL Matrix...");
             }}
-            className={`hidden sm:inline-block px-3 py-1 font-mono text-[9px] uppercase font-bold rounded tracking-widest transition-colors cursor-pointer border ${themeClasses.text} ${themeClasses.border} hover:bg-white/5`}
+            className={`hidden md:inline-block px-3 py-1 font-mono text-[9px] uppercase font-bold rounded tracking-widest transition-colors cursor-pointer border ${themeClasses.text} ${themeClasses.border} hover:bg-white/5`}
           >
             Activate 3D Matrix
           </button>
@@ -621,11 +663,14 @@ export const Workspace2D: React.FC<Workspace2DProps> = ({
                 style={getCardStyle(nodeId)}
               >
                 {/* Panel Header */}
-                <div className="flex justify-between items-center bg-slate-900/60 border-b border-slate-950 px-3 py-1.5 select-none shrink-0">
-                  <div className="flex items-center gap-2">
+                <div className="flex justify-between items-center bg-slate-900/60 border-b border-slate-950 px-3 py-1.5 select-none shrink-0 gap-2 min-w-0">
+                  <div className="flex items-center gap-2 min-w-0">
                     <i className={`${panelDef?.icon || 'ri-cpu-line'} text-xs ${themeClasses.text}`}></i>
-                    <span className="font-mono text-[9px] uppercase text-slate-200 tracking-widest">{node.label}</span>
-                    <span className="text-[7.5px] font-mono text-cyan-400 bg-cyan-950/40 px-1 py-0.5 rounded leading-none uppercase font-semibold">100% FOCUS</span>
+                    {/* Round 12 (Dec 9, 2026, live failure #4): truncate
+                        with the full label in title — a long panel name
+                        clipped mid-word here on a narrow bed. */}
+                    <span className="font-mono text-[9px] uppercase text-slate-200 tracking-widest truncate" title={node.label}>{node.label}</span>
+                    <span className="text-[7.5px] font-mono text-cyan-400 bg-cyan-950/40 px-1 py-0.5 rounded leading-none uppercase font-semibold shrink-0">100% FOCUS</span>
                   </div>
                   
                   <div className="flex items-center gap-2.5">

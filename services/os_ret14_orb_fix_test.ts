@@ -89,8 +89,8 @@ async function main(): Promise<void> {
     read('App.tsx').indexOf('<JarvisDesktop3D') > read('App.tsx').indexOf('h-[32vh]'),
   );
   check(
-    'the AgentCore is still rendered at size 2.5 in Split mode',
-    /size=\{2\.5\}/.test(jarvis),
+    'the AgentCore is still rendered at size 2.5 in Split mode on desktop (round 12: mobile uses 4.0 so the core is visible at 640px — the 2.5 core was a 45px dot hidden behind the 44px face)',
+    /size=\{isMobile \? 4\.0 : 2\.5\}/.test(jarvis),
   );
 
   console.log(failures === 0 ? 'All ret14 orb checks passed.' : `${failures} check(s) failed.`);

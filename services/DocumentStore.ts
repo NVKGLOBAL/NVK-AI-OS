@@ -136,12 +136,46 @@ export function documentDownload(doc: StoredDocument): DocumentDownload {
   // (seen in both the round-9 and round-10 live tests). Strip one
   // trailing ".md" from the slug before appending — the title is
   // left intact, every caller benefits.
-  const slug = slugifyTitle(doc.title).replace(/\.md$/i, '');
+  //
+  // Round 12 (Dec 9, 2026, live failure #6): a title carrying an
+  // explicit non-.md extension ("notes.txt", typed deliberately in
+  // NEW FILE) must keep it — appending ".md" on top produced
+  // "notes.txt.md". A trailing ".md" still collapses to exactly
+  // one; a bare slug still gains ".md". A trailing dot-letter run
+  // counts as an extension; a digit-led tail ("v2.0") does not.
+  const slug = slugifyTitle(doc.title);
+  const filename = /\.md$/i.test(slug)
+    ? `${slug.replace(/\.md$/i, '')}.md`
+    : /\.[a-zA-Z][a-zA-Z0-9]*$/.test(slug)
+      ? slug
+      : `${slug}.md`;
   return {
-    filename: `${slug}.md`,
+    filename,
     mimeType: 'text/markdown',
     content: documentToMarkdown(doc),
   };
+}
+
+/**
+ * Resolve a typed NEW FILE name to the document title the store
+ * keeps (Round 12, Dec 9, 2026, live failure #6). The old panel
+ * code appended ".txt" to any bare name, and documentDownload then
+ * appended ".md" on top — "round11_test" became "round11_test.txt"
+ * in the title and "round11_test.txt.md" on disk. The store's files
+ * are documents, so the bare-name default is ".md":
+ *   "round11_test"    -> "round11_test.md"
+ *   "round11_test.md" -> "round11_test.md" (no double extension)
+ *   "notes.txt"       -> "notes.txt" (a typed extension is the
+ *                         user's deliberate choice — left alone)
+ * A trailing dot with no extension ("notes.") is stripped first.
+ * An empty/blank name returns '' — the caller guards that.
+ */
+export function resolveNewFileName(rawName: string): string {
+  const name = (rawName || '').trim().replace(/\.+$/, '');
+  if (name.length === 0) return '';
+  if (/\.md$/i.test(name)) return `${name.replace(/\.md$/i, '')}.md`;
+  if (/\.[a-zA-Z][a-zA-Z0-9]*$/.test(name)) return name;
+  return `${name}.md`;
 }
 
 /**

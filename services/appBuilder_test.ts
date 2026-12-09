@@ -219,7 +219,7 @@ const CHESS_PART1 =
   `window.NVKChess = { move: function(f,t){ return true; }, legalMoves: function(){ return []; }, status: function(){ return 'White to move'; }, board: function(){ return []; }, turn: function(){ return 'w'; } };\n` +
   `${SPLIT_MARKER}\n`;
 const CHESS_PART2 =
-  `// checkmate stalemate minimax AI opponent\nfunction aiMove(){ return bestMove(); }\n</script></body></html>`;
+  `// checkmate stalemate minimax AI opponent\nfunction inCheck(){ return false; }\nfunction isCheckmate(){ return inCheck(); }\nfunction isStalemate(){ return !inCheck(); }\nfunction aiMove(){ if (isCheckmate() || isStalemate()) return null; return bestMove(); }\n</script></body></html>`;
 const GAME_PART1 =
   `<!DOCTYPE html><html><head><title>Game</title></head><body>` +
   `<div id="hud">Score <span id="score">0</span></div><button id="mute">Mute</button><canvas id="game"></canvas>` +
@@ -760,7 +760,7 @@ console.log('ROUND 10 — SPLIT REPAIR RETRY (mocked fetch)');
   // D) Truncated part 2: the continuation finishes it; and when the
   // continuation ALSO truncates, the repair pass saves the split.
   const TRUNC_P2 = `// rules start\nvar m = 1;\n`;
-  const CONT_P2 = `// checkmate stalemate minimax\nfunction aiMove(){ return bestMove(); }\n</script></body></html>`;
+  const CONT_P2 = `// checkmate stalemate minimax\nfunction inCheck(){ return false; }\nfunction isCheckmate(){ return inCheck(); }\nfunction isStalemate(){ return !inCheck(); }\nfunction aiMove(){ if (isCheckmate() || isStalemate()) return null; return bestMove(); }\n</script></body></html>`;
   const queueD1 = [CHESS_PART1, TRUNC_P2, CONT_P2];
   let qi1 = 0;
   const fetchD1 = mockFetch(queueD1.map((t) => mockResponse(200, { text: t, tier: 'workers-ai' })));

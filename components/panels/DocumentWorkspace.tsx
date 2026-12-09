@@ -241,40 +241,48 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
   return (
     <div className="flex flex-col h-full w-full bg-slate-950/95 text-slate-100 font-mono border border-cyan-500/30 rounded-xl overflow-hidden shadow-[0_0_30px_rgba(0,229,255,0.15)]">
       {/* Header Bar */}
-      <div className="flex items-center justify-between px-4 py-3 bg-slate-900/90 border-b border-cyan-500/20 backdrop-blur-md">
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-cyan-950/80 border border-cyan-500/50 flex items-center justify-center text-cyan-400">
+      {/* Round 12 (Dec 9, 2026, live failure #4): at 640px the title
+          clipped mid-word ("ment & Pitch") — this row had no min-w-0
+          or truncation anywhere and five action buttons squeezed it.
+          The title truncates with an ellipsis now (full text in
+          title), the badge/subtitle hide below sm, and the action
+          buttons go icon-only below sm. LAYOUT classes only. */}
+      <div className="flex items-center justify-between gap-2 px-4 py-3 bg-slate-900/90 border-b border-cyan-500/20 backdrop-blur-md min-w-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-8 h-8 shrink-0 rounded-lg bg-cyan-950/80 border border-cyan-500/50 flex items-center justify-center text-cyan-400">
             {docType === 'pitch_deck' ? <Presentation className="w-4 h-4" /> : <FileText className="w-4 h-4" />}
           </div>
-          <div>
-            <div className="text-xs font-semibold uppercase tracking-wider text-cyan-300 flex items-center gap-2">
-              <span>{docTitle}</span>
-              <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-500/40 text-emerald-400">
+          <div className="min-w-0">
+            <div className="text-xs font-semibold uppercase tracking-wider text-cyan-300 flex items-center gap-2 min-w-0">
+              <span className="truncate" title={docTitle}>{docTitle}</span>
+              <span className="hidden sm:inline-block shrink-0 text-[9px] px-1.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-500/40 text-emerald-400">
                 LIVING ARTIFACT
               </span>
             </div>
-            <div className="text-[10px] text-slate-400">Connected to NVK Neural Core</div>
+            <div className="hidden sm:block text-[10px] text-slate-400 truncate">Connected to NVK Neural Core</div>
           </div>
         </div>
 
         {/* Action Controls */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <div className="flex bg-slate-950/80 rounded-lg p-0.5 border border-slate-800">
             <button
               onClick={() => setDocType('pitch_deck')}
+              aria-label="Pitch deck"
               className={`px-2.5 py-1 text-[10px] uppercase rounded transition-colors flex items-center gap-1.5 ${
                 docType === 'pitch_deck' ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40' : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              <Presentation className="w-3 h-3" /> Deck ({slides.length})
+              <Presentation className="w-3 h-3 shrink-0" /> <span className="hidden sm:inline">Deck ({slides.length})</span>
             </button>
             <button
               onClick={() => setDocType('document')}
+              aria-label="Memo"
               className={`px-2.5 py-1 text-[10px] uppercase rounded transition-colors flex items-center gap-1.5 ${
                 docType === 'document' ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40' : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              <FileText className="w-3 h-3" /> Memo
+              <FileText className="w-3 h-3 shrink-0" /> <span className="hidden sm:inline">Memo</span>
             </button>
           </div>
 
@@ -291,8 +299,8 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
             className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 hover:border-cyan-500/40 text-slate-300 hover:text-cyan-400 text-[10px] uppercase flex items-center gap-1 transition-colors"
             aria-label="Copy Artifact to Clipboard" title="Copy Artifact to Clipboard"
           >
-            {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-            {copied ? 'Copied' : 'Copy'}
+            {copied ? <Check className="w-3 h-3 text-emerald-400 shrink-0" /> : <Copy className="w-3 h-3 shrink-0" />}
+            <span className="hidden sm:inline">{copied ? 'Copied' : 'Copy'}</span>
           </button>
 
           <button
@@ -301,8 +309,8 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
             className="px-2.5 py-1 rounded-lg bg-cyan-950/60 border border-cyan-500/40 text-cyan-300 hover:bg-cyan-900/60 text-[10px] uppercase flex items-center gap-1 transition-[color,background-color,border-color,text-decoration-color,fill,stroke,opacity] disabled:opacity-50"
             aria-label="Save this document locally — it persists across reloads" title="Save this document locally — it persists across reloads"
           >
-            {saveState === 'saved' ? <Check className="w-3 h-3 text-emerald-400" /> : <ShieldCheck className="w-3 h-3" />}
-            {saveState === 'saving' ? 'Saving…' : saveState === 'saved' ? 'Saved' : saveState === 'error' ? 'Save failed' : 'Save'}
+            {saveState === 'saved' ? <Check className="w-3 h-3 text-emerald-400 shrink-0" /> : <ShieldCheck className="w-3 h-3 shrink-0" />}
+            <span className="hidden sm:inline">{saveState === 'saving' ? 'Saving…' : saveState === 'saved' ? 'Saved' : saveState === 'error' ? 'Save failed' : 'Save'}</span>
           </button>
 
           <button
@@ -310,8 +318,8 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
             className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 hover:border-cyan-500/40 text-slate-300 hover:text-cyan-400 text-[10px] uppercase flex items-center gap-1 transition-colors"
             title="Download this document as a Markdown file"
           >
-            <Download className="w-3 h-3" />
-            Download
+            <Download className="w-3 h-3 shrink-0" />
+            <span className="hidden sm:inline">Download</span>
           </button>
         </div>
       </div>

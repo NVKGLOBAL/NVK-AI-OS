@@ -111,6 +111,16 @@ const PerformanceScaler: React.FC<{
 
     // Calculate FPS every 30 frames (approx. 0.5s at 60fps)
     if (frames.current >= 30) {
+      // Round 12 (Dec 9, 2026, live failure — split core glow):
+      // `fps` used to be declared INSIDE the stall-guard block below,
+      // but the DPR branch underneath read it OUTSIDE that block —
+      // a ReferenceError ("fps is not defined") thrown from the render
+      // loop on every 30-frame window after the first 3s, live in the
+      // round-11 build. The DPR branch never ran (and the frame's
+      // render was skipped). `fps` is hoisted to this block and the
+      // DPR branch only runs when a valid window was measured, so a
+      // stalled window still feeds no bogus 0 to the guard.
+      let fps: number | null = null;
       // Dec 8, 2026 (live failure #1): a stalled window — tab
       // backgrounded, first paint, shader compile — stretches to
       // seconds and reports as 0–9 FPS. A stall is not a frame rate:
@@ -118,7 +128,7 @@ const PerformanceScaler: React.FC<{
       // the badge (the wild 9/60/6/8/0/7 swings the live test saw).
       if (accumulatedTime.current > 0 && accumulatedTime.current <= 3000) {
         const fpsValue = Math.round((frames.current * 1000) / accumulatedTime.current);
-        const fps = Math.min(120, Math.max(0, fpsValue));
+        fps = Math.min(120, Math.max(0, fpsValue));
         onFpsUpdate(fps);
       }
 
@@ -130,7 +140,7 @@ const PerformanceScaler: React.FC<{
       // config floors DPR at 0.75 so the core keeps its glow; a
       // scaler step to 0.6 would undercut it and alias the streams
       // into a flat wash.
-      if (now - lastScaleTime.current > 3000) {
+      if (fps !== null && now - lastScaleTime.current > 3000) {
         if (fps < 50) {
           // Frame rate is dropping below 50 FPS: scale down quality
           if (currentDpr.current > 0.75) {
@@ -215,7 +225,10 @@ const CameraController: React.FC<{
 
     // 1. Smoothly handle Reset
     if (resetTrigger) {
-      const defaultPos = new THREE.Vector3(0, 0, isMobile ? 25 : 20);
+      // Round 12 (Dec 9, 2026, live failure — split core glow): the
+      // mobile reset distance is 16, not 25 — the mobile camera sits
+      // at 16 (see the PerspectiveCamera below).
+      const defaultPos = new THREE.Vector3(0, 0, isMobile ? 16 : 20);
       const defaultTarget = new THREE.Vector3(0, 0, 0);
 
       camera.position.lerp(defaultPos, 0.08);
@@ -347,15 +360,15 @@ export const JarvisDesktop3D: React.FC<JarvisDesktop3DProps> = ({
 
   // Smooth zoom and reset states
   const controlsRef = useRef<any>(null);
-  const lastKnownDistance = useRef<number>(isMobile ? 25 : 20);
-  const [targetDistance, setTargetDistance] = useState<number>(isMobile ? 25 : 20);
+  const lastKnownDistance = useRef<number>(isMobile ? 16 : 20);
+  const [targetDistance, setTargetDistance] = useState<number>(isMobile ? 16 : 20);
   const [resetTrigger, setResetTrigger] = useState<boolean>(false);
 
   // Sync with initial system performance tier changes
   useEffect(() => {
     setLocalPerformanceTier(performanceTier === 'low' ? 'low' : 'high');
     setDpr(performanceTier === 'low' ? 0.75 : 1.0);
-    setTargetDistance(isMobile ? 25 : 20);
+    setTargetDistance(isMobile ? 16 : 20);
   }, [performanceTier, isMobile]);
 
   const handleDprUpdate = (newDpr: number) => {
@@ -536,7 +549,7 @@ export const JarvisDesktop3D: React.FC<JarvisDesktop3DProps> = ({
           alpha with alpha:true) + a transparent wrapper: the CSS glow
           shows through every empty pixel. */}
       <Canvas shadows={false} dpr={dpr} gl={{ alpha: true, antialias: true }} style={{ background: 'transparent' }} onCreated={({ scene }) => { (sceneRef.current as any) = scene; }}>
-        <PerspectiveCamera makeDefault position={[0, 0, isMobile ? 25 : 20]} fov={isMobile ? 65 : 50} />
+        <PerspectiveCamera makeDefault position={[0, 0, isMobile ? 16 : 20]} fov={isMobile ? 65 : 50} />
         <OrbitControls 
           ref={controlsRef}
           enableRotate={true}
@@ -599,8 +612,24 @@ export const JarvisDesktop3D: React.FC<JarvisDesktop3DProps> = ({
               2026): this only holds because AgentCore scales
               pulse-only now — the old `size * pulse` scale made the
               effective radius size^2 (6.25), ~67% of stage height,
-              and buried the shells/rings/particles. See agentCoreRadii. */}
-          <AgentCore state={agentState} size={2.5} onOrbClick={onOrbClick} quality={perfQuality} />
+              and buried the shells/rings/particles. See agentCoreRadii.
+              Round 12 (Dec 9, 2026, live failure — split core glow):
+              the desktop numbers above never held on a phone. Mobile
+              runs distance 25, fov 65, so the same size-2.5 core was
+              5 / (2*25*tan(32.5°)) = 15.7% of the stage — ~45px in a
+              288px stage — and the 44px face (App.tsx, fixed 'mini')
+              covered 98% of its diameter: the live test saw a small
+              black face disc with a faint green rim, not an orb. The
+              immersive orb is 26% of a full-screen viewport; the
+              split core must be comparably present in its own stage.
+              Mobile now runs size 4.0 at distance 16: diameter 8 /
+              (2*16*tan(32.5°)) = 39% of stage height (~113px in a
+              288px stage), the 44px face covers 39% of it (a centre
+              mark, like immersive), and the outer ring (1.78*4 = 7.1)
+              stays inside the glyph orbit (radius 8). Desktop keeps
+              size 2.5 at distance 20 (27%, ~97px) — the proportion
+              that already matches immersive. */}
+          <AgentCore state={agentState} size={isMobile ? 4.0 : 2.5} onOrbClick={onOrbClick} quality={perfQuality} />
 
           {activeGlyphs.map((glyph, index) => (
             <OrbitingGlyph 

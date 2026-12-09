@@ -31,6 +31,7 @@
  */
 
 import { detectTemplate } from './appTemplates';
+import { smokeCheckAppHtml } from './appPreview';
 
 export const CODEXA_WORKER_BASE = 'https://codexa.nvkglobal.workers.dev';
 export const CODEXA_GENERATE_ENDPOINT = `${CODEXA_WORKER_BASE}/ai/generate`;
@@ -186,18 +187,22 @@ export function validateAppHtml(html: string): { ok: boolean; errors: string[] }
     const code = m[1];
     if (/type\s*=\s*["']importmap["']/i.test(tag)) continue; // validated above, not JS
     if (!code || !code.trim()) continue;
-    try {
+    {
       // Syntax check only — `new Function` parses without executing.
       // Module scripts use `import`/`export`, which `new Function`
       // rejects: strip the import/export lines first (the import map
-      // above already pins what 'three' resolves to).
-      const classic = /type\s*=\s*["']module["']/i.test(tag)
-        ? code
-            .replace(/\bimport\s+[\s\S]*?from\s*['"][^'"]+['"];?/g, '')
-            .replace(/\bimport\s+['"][^'"]+['"];?/g, '')
-            .replace(/\bexport\s+(default\s+)?/g, '')
-        : code;
-      new Function(classic);
+      // above already pins what 'three' resolves to). Classic
+      // scripts are checked as-is, so an `import` in one still
+      // fails here and repairModuleScript promotes it to a module.
+      // Round 12: the error now carries the offending line, so the
+      // repair retry can point the model at the broken statement
+      // instead of quoting a bare "Unexpected token ';'".
+      const classic = /type\s*=\s*["']module["']/i.test(tag) ? stripModuleImports(code) : code;
+      const syntax = checkScriptSyntax(classic);
+      if (!syntax.ok) {
+        errors.push(syntax.error ?? 'JavaScript syntax error');
+        continue;
+      }
       // Round 5: a `const` that is later reassigned (score++,
       // enemies = ...) parses fine but throws at runtime on the FIRST
       // frame — the live Aether Drift output died exactly this way
@@ -233,11 +238,90 @@ export function validateAppHtml(html: string): { ok: boolean; errors: string[] }
           errors.push(`JavaScript error: '${name}' is declared const but reassigned — use let, or never reassign it`);
         }
       }
-    } catch (e) {
-      errors.push(`JavaScript syntax error: ${String((e as Error)?.message || e)}`);
     }
   }
   return { ok: errors.length === 0, errors };
+}
+
+/**
+ * Strip `import`/`export` statements from module code so `new
+ * Function` can syntax-check it (it rejects module syntax). The
+ * import-map check in validateAppHtml already pins what 'three'
+ * resolves to; this only removes the syntax `new Function` cannot
+ * parse.
+ */
+export function stripModuleImports(code: string): string {
+  return code
+    .replace(/\bimport\s+[\s\S]*?from\s*['"][^'"]+['"];?/g, '')
+    .replace(/\bimport\s+['"][^'"]+['"];?/g, '')
+    .replace(/\bexport\s+(default\s+)?/g, '');
+}
+
+/** Remove string literals and comments so structural scans (the
+ * malformed-statement patterns below) see code, not prose. */
+export function stripStringsAndComments(code: string): string {
+  return code
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\/\/[^\n]*/g, '')
+    .replace(/'(?:[^'\\]|\\.)*'/g, "''")
+    .replace(/"(?:[^"\\]|\\.)*"/g, '""')
+    .replace(/`(?:[^`\\]|\\.)*`/g, '``');
+}
+
+/**
+ * Round 12 (Dec 9, 2026, live failure #2 — chess failed 3/3 with
+ * "JavaScript syntax error: Unexpected token ';'"): `new Function`
+ * reports the message but no location, and the repair retry quoted
+ * it verbatim — the model could not find the broken statement, so
+ * the retry failed identically. Locate the first line matching the
+ * malformed shapes a squeezed model actually emits: an assignment,
+ * call or literal with a missing value before the semicolon
+ * (`let x = ;`, `foo(;)`, `{;}`, `let ;`, `x = ,;`). Strings and
+ * comments are stripped first so prose cannot false-positive.
+ * Returns null when no shape matches: the caller falls back to the
+ * bare message rather than guessing a line. (No acorn in
+ * node_modules and @babel/parser is transitive-only, not a direct
+ * dependency — and this service is browser-bundled, so a real
+ * parser would bloat the OS bundle. `new Function` stays the
+ * syntax gate; this locator is the line context on top of it.)
+ */
+export function locateSyntaxError(code: string): { line: number; text: string } | null {
+  const lines = code.split('\n');
+  const stripped = stripStringsAndComments(code).split('\n');
+  const badShape =
+    /(^|[^=!<>+\-*/%&|^?:,(\[])\s*=\s*;\s*$|\(\s*;\s*\)|\{\s*;\s*\}|\b(let|const|var)\s*;\s*$|,\s*;\s*$/;
+  for (let i = 0; i < stripped.length; i++) {
+    if (badShape.test(stripped[i]!)) return { line: i + 1, text: lines[i]! };
+  }
+  return null;
+}
+
+/**
+ * Syntax-check one script body with `new Function` (parse only,
+ * never executes). The caller strips module imports first when the
+ * script is a module (classic scripts are passed as-is, so an
+ * `import` in one still fails here). On failure the error carries
+ * the offending line when the locator can find it — that line
+ * travels verbatim into the repair prompt, so the model fixes the
+ * broken statement instead of rewriting blind.
+ */
+export function checkScriptSyntax(code: string): { ok: boolean; error?: string; line?: number; lineText?: string } {
+  try {
+    new Function(code);
+    return { ok: true };
+  } catch (e) {
+    const msg = String((e as Error)?.message || e);
+    const loc = locateSyntaxError(code);
+    if (loc) {
+      return {
+        ok: false,
+        error: `JavaScript syntax error: ${msg} (line ${loc.line}: ${JSON.stringify(loc.text.trim())})`,
+        line: loc.line,
+        lineText: loc.text,
+      };
+    }
+    return { ok: false, error: `JavaScript syntax error: ${msg}` };
+  }
 }
 
 /** Pull the HTML file out of a model reply (fences, prose, or raw). */
@@ -375,10 +459,56 @@ export async function callCodexaGenerate(
 /** Split-output marker: part 1 ends with this exact line, part 2 continues after it. */
 export const SPLIT_MARKER = '<!--NVK_PART_SPLIT-->';
 
-export function buildPart1Prompt(request: string, compact = false): string {
+/**
+ * Round 12 (Dec 9, 2026, live failure #2): part 1 had NO syntax
+ * gate. A part-1 syntax error ("Unexpected token ';'") sailed
+ * through to assembly, and the repair pass only regenerates part 2
+ * — so a broken skeleton could never be fixed inside the attempt;
+ * the only remedy was the compact retry, which demands the same
+ * content in even fewer lines. Check part 1's own script before
+ * spending a part-2 call on it: the script must parse exactly as
+ * written (it ends at a complete statement by contract, and
+ * references to part-2 names like `move` parse fine — only
+ * declarations matter for syntax).
+ */
+export function validatePart1Script(part1Html: string): { ok: boolean; errors: string[] } {
+  const errors: string[] = [];
+  const withoutMarker = (part1Html.split(SPLIT_MARKER)[0] ?? '').trimEnd();
+  const lastScript = withoutMarker.toLowerCase().lastIndexOf('<script');
+  if (lastScript < 0) return { ok: false, errors: ['part 1 contains no <script> — the skeleton has no code'] };
+  const openEnd = withoutMarker.indexOf('>', lastScript);
+  if (openEnd < 0) return { ok: false, errors: ['part 1 has an unclosed <script> tag'] };
+  const tag = withoutMarker.slice(lastScript, openEnd + 1);
+  if (/type\s*=\s*["']importmap["']/i.test(tag)) {
+    return { ok: false, errors: ['part 1 ends with only an import map — the module script is missing'] };
+  }
+  const code = withoutMarker.slice(openEnd + 1);
+  if (!code.trim()) return { ok: false, errors: ['part 1 script is empty — no scene, board or loop was written'] };
+  const syntax = checkScriptSyntax(/type\s*=\s*["']module["']/i.test(tag) ? stripModuleImports(code) : code);
+  if (!syntax.ok) errors.push(syntax.error ?? 'JavaScript syntax error in part 1');
+  return { ok: errors.length === 0, errors };
+}
+
+/**
+ * Round 12: the repair block a part-1 prompt carries when a previous
+ * part 1 failed its own check (syntax, no HTML, ignored the stop
+ * marker). The compact retry used to run blind — same content, fewer
+ * lines — so a broken skeleton came back broken. Name the failure
+ * and demand a SMALLER skeleton.
+ */
+export function buildPart1RepairNote(repairErrors?: string[]): string {
+  if (!repairErrors || repairErrors.length === 0) return '';
   return (
-    `Write PART 1 of a complete single-file HTML web app for this request: ${request}\n\n` +
-    `Rules:\n` +
+    `\nREPAIR — a previous part 1 FAILED these checks:\n- ${repairErrors.join('\n- ')}\n\n` +
+    `Write a SMALLER skeleton this time and double-check every statement is complete before the split marker. Fix every item above.\n`
+  );
+}
+
+export function buildPart1Prompt(request: string, compact = false, repairErrors?: string[]): string {
+  return (
+    `Write PART 1 of a complete single-file HTML web app for this request: ${request}\n` +
+    buildPart1RepairNote(repairErrors) +
+    `\nRules:\n` +
     `- ONE file. Inline CSS in <style> and JavaScript in <script> only — no external scripts, styles, fonts, or images.\n` +
     `- Start with <!DOCTYPE html>. Write the <head>, the CSS, the body HTML, and the FIRST HALF of the <script> — then STOP.\n` +
     `- End part 1 with the exact line ${SPLIT_MARKER} on its own line and stop there. Do NOT write </script>, </body> or </html> in part 1.\n` +
@@ -439,28 +569,66 @@ export function isGameRequest(request: string): boolean {
   return /\bgames?\b/.test(p) || p.includes('arcade');
 }
 
-export function buildChessPart1Prompt(request: string, compact = false): string {
+/**
+ * Round 12 (Dec 9, 2026, live failure #2 — chess failed 3/3 with
+ * "Unexpected token ';'" + "no stalemate/checkmate handling"):
+ *
+ * ROOT CAUSE, part 1. The old prompt asked for a scene, a board,
+ * 32 individually-described pieces, raycast selection AND the loop
+ * in ≤100 lines / 2048 tokens — and part 1 had no syntax gate and no
+ * continuation path, so a squeezed model wrote a broken skeleton and
+ * the only remedy was the compact retry (same content, 70 lines).
+ * This prompt shrinks part 1 to a minimal valid skeleton: ONE
+ * compact position array + ONE placement loop + ONE piece helper,
+ * explicit HUD ids, the `board` name reserved for part 2 (round 7's
+ * re-declaration collision), and SYNTAX constraints the model can
+ * actually check line by line — every statement complete, every
+ * assignment with a value, nothing left mid-expression at the
+ * marker. 80 lines / 60 compact: the skeleton fits, so the loop
+ * starts and the board draws before part 2 begins.
+ */
+export function buildChessPart1Prompt(request: string, compact = false, repairErrors?: string[]): string {
   return (
-    `Write PART 1 of a complete single-file HTML 3D holographic chess game for this request: ${request}\n\n` +
-    `Rules:\n` +
+    `Write PART 1 of a complete single-file HTML 3D holographic chess game for this request: ${request}\n` +
+    buildPart1RepairNote(repairErrors) +
+    `\nRules:\n` +
     `- ONE file. Start with <!DOCTYPE html>. Inline CSS in <style> only — no external styles, fonts, or images.\n` +
     `- For 3D use the LOCAL three.js runtime — include <script type="importmap">{"imports":{"three":"./three-sandbox/three.module.min.js","three/addons/":"./three-sandbox/addons/"}}</script> and import from 'three' and 'three/addons/controls/OrbitControls.js'. Never a CDN, never an external script.\n` +
-    `- Body HTML: a turn indicator, a move list, a status line, a New Game button.\n` +
-    `- In <script type="module">: scene, camera, renderer, OrbitControls; a holographic board — 8x8 translucent glowing tiles on a dark background; 3D pieces built from simple primitives (boxes, cylinders, spheres, cones) — white pieces bright emissive, black pieces dark with a green rim glow; raycast click to select a piece and highlight its legal destination squares.\n` +
+    `- Body HTML: a turn indicator (id turnEl), a move list (id movesEl), a status line (id statusEl), a New Game button (id newGameBtn).\n` +
+    `- In <script type="module">: scene, camera, renderer, OrbitControls; a holographic board — 8x8 translucent glowing tiles built by ONE loop over the 64 squares, in a group named boardGroup; 3D pieces built from simple primitives (boxes, cylinders, spheres, cones) — white pieces bright emissive, black pieces dark with a green rim glow.\n` +
+    `- Pieces come from ONE compact position array — let START = ["rnbqkbnr","pppppppp","........","........","........","........","PPPPPPPP","RNBQKBNR"] — and ONE loop that calls a small pieceMesh(ch) helper for each non-empty square and stores the mesh in pieceMeshes["r,c"]. Do NOT write 32 separate piece blocks.\n` +
+    `- Raycast click to select a piece and highlight its legal destination squares by calling legalMovesFrom(r,c); the click handler calls move(from,to) — both are defined in part 2, so just call them by name.\n` +
     `- START the animation loop in part 1: define function animate(){ requestAnimationFrame(animate); renderer.render(scene, camera); } and call animate() before the split marker — the board MUST be visibly drawn before part 2 begins. A scene that is built but never rendered is a failure: the live round-10 chess app had a scene, a camera and HUD text but no loop, so the board stayed black.\n` +
+    `- Never use the name \`board\` for any mesh, group or variable in part 1 — part 2 owns \`board\` for the logical 8x8 array. Name the tile group \`boardGroup\`.\n` +
     `- Do NOT define window.NVKChess in part 1 — part 2 defines it after the rules exist. If you define the hook here as stubs (/* TO BE IMPLEMENTED */, empty bodies), it stays stubbed and the game cannot be played.\n` +
-    `- The click handler must call a move(from, to) function that part 2 will define — name it move and keep it global so part 2 can fill it in.\n` +
+    `- SYNTAX — part 1 is checked on its own and must parse EXACTLY as written: end at a COMPLETE statement with every { [ ( you opened already closed; every assignment has a value on its right-hand side — never write \`let x = ;\`; never end a line with = , ( [ { or an operator. A statement that continues onto the next line is a failure if the split lands inside it. If in doubt, write SHORTER statements.\n` +
     `- Write the <head>, CSS, body HTML, and the FIRST HALF of the <script> — scene, board, pieces, selection — then STOP.\n` +
     `- End part 1 with the exact line ${SPLIT_MARKER} on its own line and stop there. Do NOT write </script>, </body> or </html> in part 1.\n` +
     `- Stop at the end of a COMPLETE statement — never in the middle of an if/for/switch block or an expression.\n` +
     `- Write REAL code for everything part 1 contains — no placeholder comments ('// ...', 'TODO', 'rest of the code here'), no empty stub functions. If the slice does not fit, write less of the page, never a stub.\n` +
-    `- Keep part 1 under ${compact ? '70' : '100'} lines, minimal CSS, short names.\n` +
+    `- Keep part 1 under ${compact ? '60' : '80'} lines, minimal CSS, short names. If it does not fit, draw FEWER piece details — never drop the loop, never leave a statement unfinished.\n` +
     `- Declare every variable with let — never const. A const that is later reassigned throws at runtime.\n` +
 `- Never write a literal </script> inside JavaScript (in a string or innerHTML) — it ends the script early and the rest of the code shows as page text. Write <\/script> instead.\n` +
     `- Return ONLY the HTML code. No explanation, no markdown fences.`
   );
 }
 
+/**
+ * Round 12 (Dec 9, 2026, live failure #2): ROOT CAUSE, part 2. The
+ * old prompt demanded the FULL rules (legal moves, check, checkmate,
+ * stalemate, castling, en passant, promotion) + minimax depth 2 +
+ * mesh updates + HUD + banner + hook in "under 90 lines" — a real
+ * chess engine does not fit that budget, so the model dropped the
+ * hardest part (the endgame logic) on EVERY attempt, and the repair
+ * retry re-issued the same impossible budget and failed identically.
+ * This prompt gives the engine a compact shape that fits: ONE 8x8
+ * single-character board built from part 1's START, small offset
+ * tables instead of per-piece prose, and the endgame as named
+ * functions with exact semantics — isCheckmate / isStalemate must
+ * be defined AND called after every move. 110 lines: the AI stays
+ * depth 2 / material-only, and the budget cut comes from the AI and
+ * the CSS, never from the endgame or the hook.
+ */
 export function buildChessPart2Prompt(request: string, part1Tail: string, declared?: { names: string[]; elementIds: string[] }, repairErrors?: string[]): string {
   const declaredNote =
     declared && (declared.names.length > 0 || declared.elementIds.length > 0)
@@ -477,20 +645,29 @@ export function buildChessPart2Prompt(request: string, part1Tail: string, declar
     `\nRules:\n` +
     `- Return ONLY the continuation, starting right after ${SPLIT_MARKER}: finish the <script>, then close </script>, </body> and </html>.\n` +
     `- Do NOT repeat the doctype, <head>, CSS or body HTML from part 1, and do NOT repeat ${SPLIT_MARKER}.\n` +
-    `- Part 2 must contain: the FULL chess rules — legal moves for every piece, check, checkmate, stalemate, castling, en passant, promotion to queen; an AI opponent that plays Black with minimax depth 2 and a material evaluation, moving automatically a short moment after White moves; applying a move moves the 3D piece mesh to its new square; the turn indicator, move list and status update on every move; a game-end banner on checkmate/stalemate/draw with the result; New Game resets the board.\n` +
+    `- Part 2 is the RULES ENGINE, and it must fit: use ONE compact representation — let board = START.map(function(row){ return row.split(""); }) (an 8x8 array of single characters: 'r','n','b','q','k','p' black, uppercase white, '.' empty). Do NOT rebuild the 3D pieces — move the meshes already in pieceMeshes.\n` +
+    `- Define these functions by EXACTLY these names — the game cannot end and cannot be tested without them:\n` +
+    `  - legalMovesFrom(r,c): pseudo-legal moves for the piece on that square, from small offset tables (KN=[[1,2],[2,1],[-1,2],[-2,1],[1,-2],[2,-1],[-1,-2],[-2,-1]], KI the 8 neighbouring squares, sliding directions for bishop/rook/queen, pawns: one step forward, two from the start row, diagonal captures, en passant via epSquare, promotion to 'Q').\n` +
+    `  - inCheck(color): true when the king of that color is attacked by any opponent pseudo-legal move.\n` +
+    `  - legalMoves(color): every pseudo-legal move of that color that leaves its own king safe (keep only the moves after which inCheck(color) is false).\n` +
+    `  - isCheckmate(color): checkmate — inCheck(color) AND legalMoves(color) is empty.\n` +
+    `  - isStalemate(color): stalemate — NOT inCheck(color) AND legalMoves(color) is empty.\n` +
+    `  - aiMove(): minimax depth 2 with a material evaluation, playing Black a short moment after White moves.\n` +
+    `  - move(from,to): apply a legal move — update board, move the mesh in pieceMeshes to its new square, update the turn indicator, move list and status; after EVERY move call isCheckmate(nextColor) and isStalemate(nextColor), and on either one show a game-end banner with the result; handle castling, en passant and promotion to queen.\n` +
     `- The animation loop MUST be running when part 2 finishes: if part 1 already defined and called animate(), keep it running; if it did not, define and call it here (function animate(){ requestAnimationFrame(animate); renderer.render(scene, camera); } animate();) — the board must keep drawing every frame, or the game shows a black canvas.\n` +
-    `- At the end of part 2, define window.NVKChess = { move(from,to), legalMoves(), status(), board(), turn() } WIRED to the real rules you just wrote — move(from,to) must actually move a piece and return true/false, legalMoves() must return the real legal moves, status() the real game status. The hook must actually play, never return empty values or stubs.\n` +
+    `- At the end of part 2, define window.NVKChess = { move(from,to), legalMoves(), status(), board(), turn() } WIRED to the real rules you just wrote — move(from,to) must actually move a piece and return true/false, legalMoves() must return the real legal moves (legalMoves(turn)), status() the real game status. The hook must actually play, never return empty values or stubs.\n` +
     `- Never use this.piece / this.board / this.anything inside an object literal — this is undefined there and the game throws on load. Use plain variables and the window.NVKChess hook instead.\n` +
-    `- Keep it compact: under 90 lines, short names. Plain JavaScript in the module script only.\n` +
+    `- Keep it compact: under 110 lines, short names. Plain JavaScript in the module script only. If it does not fit, shorten the AI (depth 2, material only) and the CSS — never drop isCheckmate/isStalemate, never drop the hook, never drop the loop.\n` +
 `- Never write a literal </script> inside JavaScript (in a string or innerHTML) — it ends the script early and the rest of the code shows as page text. Write <\/script> instead.\n` +
     `- Return ONLY the HTML code. No explanation, no markdown fences.`
   );
 }
 
-export function buildGamePart1Prompt(request: string, compact = false): string {
+export function buildGamePart1Prompt(request: string, compact = false, repairErrors?: string[]): string {
   return (
-    `Write PART 1 of a complete single-file HTML browser arcade game for this request: ${request}\n\n` +
-    `Rules:\n` +
+    `Write PART 1 of a complete single-file HTML browser arcade game for this request: ${request}\n` +
+    buildPart1RepairNote(repairErrors) +
+    `\nRules:\n` +
     `- ONE file. Start with <!DOCTYPE html>. Inline CSS in <style> and JavaScript in <script> only — no external scripts, styles, fonts, or images. Canvas 2D only, no WebGL.\n` +
     `- Body HTML: a HUD (score, multiplier, lives/energy, high score), a mute button in the top-right, a start overlay with the controls AND a <button> that starts the game, a game-over overlay with final score and a Play Again button.\n` +
     `- Every element the script queries (getElementById, querySelector) MUST exist in the body HTML — never query for a button, canvas, or overlay you did not put in the HTML. A missing element throws on load and the game never starts.\n` +
@@ -564,6 +741,73 @@ export function validateChessApp(html: string): { ok: boolean; errors: string[] 
     errors.push('the animation loop never calls renderer.render — the scene is built but never drawn');
   }
   return { ok: errors.length === 0, errors };
+}
+
+/**
+ * Round 12 (Dec 9, 2026, live failure #2): the STRUCTURAL endgame
+ * contract. validateChessApp above only matches the WORDS
+ * "checkmate"/"stalemate" anywhere, so a comment mentioning them
+ * passes while a game with no endgame logic fails only when it omits
+ * even the words. The part-2 prompt now demands these exact
+ * functions, and this check proves they exist AND run: isCheckmate /
+ * isStalemate (or the equivalents isMate / isDraw) must be DEFINED
+ * and CALLED (a definition alone is a stub), and inCheck must exist
+ * (both end states are defined in terms of it).
+ *
+ * Round 12 (Dec 9, 2026, integration): now WIRED as a hard gate —
+ * the round-12 fixtures were upgraded to define the named functions
+ * (services/appBuilder_test.ts CHESS_PART2), and buildApp passes
+ * validateChessSplit (validateChessApp + this check) as the chess
+ * split's extraCheck. os_round6_fail_test.ts CHESS_HEAD still only
+ * passes validateChessApp on word mentions — it never flows through
+ * the split pipeline, so it is left as-is.
+ */
+export function validateChessEndgame(html: string): { ok: boolean; errors: string[] } {
+  const errors: string[] = [];
+  const defined = (name: string) =>
+    new RegExp(
+      `function\\s+${name}\\s*\\(|\\b${name}\\s*[:=]\\s*(function|async\\s+function|\\([^)]*\\)\\s*=>|[A-Za-z_$][\\w$]*\\s*=>)|\\b${name}\\s*\\([^)]*\\)\\s*\\{`,
+    ).test(html);
+  // A definition occurrence (function declaration or method
+  // shorthand) is not a call — subtract it, so "defined but never
+  // called" is caught instead of passing on its own declaration.
+  const realCalls = (name: string): number => {
+    const total = (html.match(new RegExp(`\\b${name}\\s*\\(`, 'g')) ?? []).length;
+    const isFnDecl = new RegExp(`function\\s+${name}\\s*\\(`).test(html);
+    const isMethod = !isFnDecl && new RegExp(`\\b${name}\\s*\\([^)]*\\)\\s*\\{`).test(html);
+    return total - (isFnDecl || isMethod ? 1 : 0);
+  };
+  const mateDefined = defined('isCheckmate') || defined('isMate');
+  const mateCalls = realCalls('isCheckmate') + realCalls('isMate');
+  if (!mateDefined) {
+    errors.push('no checkmate handling — define isCheckmate(color) (true when the king is in check with no legal move) and call it after every move; a mention in a comment is not handling');
+  } else if (mateCalls < 1) {
+    errors.push('isCheckmate is defined but never called — call it after every move and show the result in the game-end banner');
+  }
+  const staleDefined = defined('isStalemate') || defined('isDraw');
+  const staleCalls = realCalls('isStalemate') + realCalls('isDraw');
+  if (!staleDefined) {
+    errors.push('no stalemate handling — define isStalemate(color) (true when not in check with no legal move) and call it after every move; a mention in a comment is not handling');
+  } else if (staleCalls < 1) {
+    errors.push('isStalemate is defined but never called — call it after every move and show the result in the game-end banner');
+  }
+  if (!defined('inCheck')) {
+    errors.push('no check detection — define inCheck(color); checkmate and stalemate are both defined in terms of it');
+  }
+  return { ok: errors.length === 0, errors };
+}
+
+/**
+ * Round 12 (Dec 9, 2026, integration): the chess split's extraCheck.
+ * validateChessApp proves the 3D scene + AI hook + words; the
+ * structural endgame check proves the endgame functions exist AND
+ * run. Merged so the split repair pass gets both failure sets named
+ * in one repair prompt.
+ */
+export function validateChessSplit(html: string): { ok: boolean; errors: string[] } {
+  const base = validateChessApp(html);
+  const endgame = validateChessEndgame(html);
+  return { ok: base.ok && endgame.ok, errors: [...base.errors, ...endgame.errors] };
 }
 
 export function validateGameApp(html: string): { ok: boolean; errors: string[] } {
@@ -848,7 +1092,10 @@ function sleep(ms: number): Promise<void> {
 }
 
 export interface SplitPrompts {
-  part1: (request: string, compact: boolean) => string;
+  /** part1's 3rd argument names the failures a previous part 1 must
+      fix (round 12) — absent on the first part-1 call, present on
+      the compact retry after a failed part 1. */
+  part1: (request: string, compact: boolean, repairErrors?: string[]) => string;
   /** part2's 4th argument names the validation failures a previous
       continuation must fix (round 10 repair retry) — absent on the
       first part-2 call, present on the repair call. */
@@ -948,13 +1195,18 @@ export async function trySplitGenerate(
     return { assembled, errors };
   };
   let repairUsed = false;
+  // Round 12: the last part-1 failure, threaded into the compact
+  // part-1 prompt so the retry knows WHY the full skeleton died
+  // instead of rewriting it blind at fewer lines.
+  let lastPart1Error: string[] | undefined;
   for (const compact of [false, true]) {
     try {
       onProgress?.('split-part-1', compact ? 2 : 1, compact ? 'split part 1 (compact retry)' : 'split part 1 — skeleton + first half of the script');
-      const part1 = await callCodexaText(prompts.part1(request, compact), fetchImpl, timeoutMs, SPLIT_GATEWAY_MAX_TOKENS);
+      const part1 = await callCodexaText(prompts.part1(request, compact, compact ? lastPart1Error : undefined), fetchImpl, timeoutMs, SPLIT_GATEWAY_MAX_TOKENS);
       const part1Text = extractHtml(part1.text) ?? part1.text.trim();
       if (!part1Text.includes('<!DOCTYPE html>') && !part1Text.toLowerCase().includes('<!doctype html>')) {
         if (debug) console.error(`[split] part 1 (compact=${compact}) contained no HTML; reply head: ${part1.text.slice(0, 120)}`);
+        lastPart1Error = ['part 1 contained no HTML (gateway reply was not a page)'];
         reportAttemptFailure(compact, 'part 1 contained no HTML (gateway reply was not a page)');
         continue;
       }
@@ -966,7 +1218,21 @@ export async function trySplitGenerate(
       // skip part 2 (saves a call) and retry compact.
       if (!part1Text.includes(SPLIT_MARKER)) {
         if (debug) console.error(`[split] part 1 (compact=${compact}) ignored the stop marker — wrote a complete file instead; retrying compact`);
+        lastPart1Error = ['part 1 ignored the stop marker — wrote a complete file instead of stopping'];
         reportAttemptFailure(compact, 'part 1 ignored the stop marker — wrote a complete file instead of stopping');
+        continue;
+      }
+      // Round 12 (Dec 9, 2026, live failure #2 — chess failed 3/3
+      // with "Unexpected token ';'"): part 1 had no syntax gate, so
+      // a broken skeleton burned a part-2 call and the repair pass
+      // (which only regenerates part 2) could never fix it. Fail
+      // fast here — the compact retry gets the exact error and a
+      // smaller skeleton to write — instead of assembling garbage.
+      const part1Syntax = validatePart1Script(part1Text);
+      if (!part1Syntax.ok) {
+        lastPart1Error = [...part1Syntax.errors];
+        if (debug) console.error(`[split] part 1 (compact=${compact}) failed its own syntax check: ${part1Syntax.errors.join('; ')}`);
+        reportAttemptFailure(compact, `part 1 has a JavaScript syntax error — ${part1Syntax.errors.join('; ').slice(0, 120)} — the skeleton itself is broken, retrying compact`);
         continue;
       }
       const tail = part1Text.slice(-500);
@@ -1108,7 +1374,7 @@ async function attemptBuild(prompt: string, opts: BuildAppOptions, attemptNo: nu
   if (isGameRequest(request)) {
     const chess = isChessRequest(request);
     // Round 10: the split runs the game validation itself
-    // (validateChessApp / validateGameApp as extraCheck), so a split
+    // (validateChessSplit / validateGameApp as extraCheck), so a split
     // that is valid HTML but missing checkmate handling or the
     // NVKChess hook gets the ONE repair pass (part 2 regenerated
     // with the missing pieces named) instead of failing outright.
@@ -1118,29 +1384,41 @@ async function attemptBuild(prompt: string, opts: BuildAppOptions, attemptNo: nu
     const split = await trySplitGenerate(request, fetchImpl, timeoutMs, {
       part1: chess ? buildChessPart1Prompt : buildGamePart1Prompt,
       part2: chess ? buildChessPart2Prompt : buildGamePart2Prompt,
-    }, onProgress, chess ? validateChessApp : validateGameApp);
+    }, onProgress, chess ? validateChessSplit : validateGameApp);
     if (split.ok) {
-      const gameCheck = chess ? validateChessApp(split.html) : validateGameApp(split.html);
+      const gameCheck = chess ? validateChessSplit(split.html) : validateGameApp(split.html);
       const htmlCheck = validateAppHtml(split.html);
       if (gameCheck.ok && htmlCheck.ok) {
-        return {
-          id,
-          title: titleFromPrompt(request, 'Game'),
-          html: split.html,
-          engine: 'codexa-gateway',
-          engineLabel: 'CODEXA cloud gateway (free tier)',
-          templateId: null,
-          features: [
-            'Single-file HTML app',
-            'Validated: parses, complete, no external scripts',
-            chess ? '3D holographic board (local three.js) + AI opponent' : 'Playable arcade game — HUD, boost, phases, procedural audio',
-            'Built in two parts (split output — gateway truncation)',
-          ],
-          tier: split.tier,
-          model: split.model,
-        };
+        // Round 12 (Dec 9, 2026, live failure #3 — Aether Drift):
+        // validation is static and never executes the file. A game
+        // that parses but throws on load used to return here as a
+        // success and die in the preview ("Script error."). The
+        // smoke check runs it first; a throwing game falls through
+        // to gameSplitError (outer retry) with the runtime error
+        // named instead of reporting success.
+        const smoke = await smokeCheckAppHtml(split.html);
+        if (smoke.ok) {
+          return {
+            id,
+            title: titleFromPrompt(request, 'Game'),
+            html: split.html,
+            engine: 'codexa-gateway',
+            engineLabel: 'CODEXA cloud gateway (free tier)',
+            templateId: null,
+            features: [
+              'Single-file HTML app',
+              'Validated: parses, complete, no external scripts',
+              chess ? '3D holographic board (local three.js) + AI opponent' : 'Playable arcade game — HUD, boost, phases, procedural audio',
+              'Built in two parts (split output — gateway truncation)',
+            ],
+            tier: split.tier,
+            model: split.model,
+          };
+        }
+        gameSplitError = `the split output passed validation but failed its runtime smoke check: ${smoke.errors.join('; ')}`;
+      } else {
+        gameSplitError = `the split output failed validation: ${[...gameCheck.errors, ...htmlCheck.errors].join('; ')}`;
       }
-      gameSplitError = `the split output failed validation: ${[...gameCheck.errors, ...htmlCheck.errors].join('; ')}`;
     } else {
       // Round 8: this tsconfig has no strictNullChecks, so discriminant
       // narrowing on `ok` does not apply — narrow with `in` instead.
@@ -1200,6 +1478,17 @@ async function attemptBuild(prompt: string, opts: BuildAppOptions, attemptNo: nu
     !isGame ? { ok: true, errors: [] } : isChessRequest(request) ? validateChessApp(html) : validateGameApp(html);
   let gameCheck =
     'error' in gen ? { ok: false, errors: [gen.error] } : gameCheckFor(gen.html);
+  // Round 12 (Dec 9, 2026, live failure #3): the smoke check runs
+  // the first attempt's file before the repair retry decides. A
+  // runtime error joins the failure set, so the repair prompt names
+  // it (allErrors below) instead of the retry repeating the same
+  // broken file blind.
+  if (!('error' in gen) && check.ok && gameCheck.ok) {
+    const smoke = await smokeCheckAppHtml(gen.html);
+    if (!smoke.ok) {
+      check = { ok: false, errors: [...check.errors, ...smoke.errors] };
+    }
+  }
   const failed = () => !check.ok || !gameCheck.ok;
   // #40: a truncated first attempt goes to SPLIT generation before the
   // generic repair retry. The file died on output length — two bounded
@@ -1264,6 +1553,20 @@ async function attemptBuild(prompt: string, opts: BuildAppOptions, attemptNo: nu
       }
     }
     gameCheck = gameCheckFor(gen.html);
+  }
+  // Round 12 (Dec 9, 2026, live failure #3): the repair retry's
+  // output gets its own smoke check — a repair can fix the named
+  // failure and introduce a new runtime error in the same file. A
+  // throwing final file fails here with the runtime error named,
+  // never out the door as a success.
+  if (!('error' in gen) && check.ok && gameCheck.ok) {
+    const smoke = await smokeCheckAppHtml(gen.html);
+    if (!smoke.ok) {
+      throw new Error(
+        `APP_GENERATION_FAILED: the cloud model could not produce a valid app for "${titleFromPrompt(request, request)}" ` +
+          `in this pipeline pass — the file failed its runtime smoke check: ${smoke.errors.join('; ')}. Try a simpler request, or ask for a todo tracker, a calculator, a pomodoro timer, or a 3D particle field (offline templates).`,
+      );
+    }
   }
   if (!check.ok || !gameCheck.ok) {
     throw new Error(

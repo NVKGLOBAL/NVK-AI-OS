@@ -235,6 +235,29 @@ function persistedClusterHasOpenPanels(): boolean {
   } catch { return false; }
 }
 
+// R12-1 (Dec 9, 2026, live failure #7 — workspace mode does not
+// persist across reload): the mode itself is persisted in
+// 'nvk_workspace_mode', but the flag below is what makes an explicit
+// pick SURVIVE a reload. The reset had three stacked causes: (1)
+// resolveWorkspaceMode returns 'immersive' for ANY phone load,
+// discarding the saved mode in the initializer; (2) userChoseMode —
+// the only thing that lets the render-time effective mode honour a
+// pick on a phone — is in-memory state, initialised false on every
+// load; (3) the persist effect then wrote the forced 'immersive'
+// back to localStorage, destroying the saved choice for good.
+// The flag is set ONLY by chooseWorkspaceMode (the user-initiated
+// path: Header, SettingsPanel, dispatcher 'setMode', Workspace2D's
+// own control, keyboard toggle). The crash-cascade paths keep the
+// raw setter, so a crash-saved '2d' never sets it. Read straight
+// from localStorage (same pattern as persistedClusterHasOpenPanels):
+// the initializers run before any state exists.
+const WORKSPACE_MODE_CHOSEN_KEY = 'nvk_workspace_mode_chosen';
+function readWorkspaceModeChosen(): boolean {
+  try {
+    return localStorage.getItem(WORKSPACE_MODE_CHOSEN_KEY) === '1';
+  } catch { return false; }
+}
+
 export const App: React.FC = () => {
   // N3 follow-up (2026-11-22): auto-recenter defaults OFF — the camera
   // never drifts away from a panel the user is reading unless they turn
@@ -277,6 +300,23 @@ export const App: React.FC = () => {
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(() => {
     try {
       const saved = localStorage.getItem('nvk_workspace_mode');
+      // R12-1 (Dec 9, 2026, live failure #7): an explicit user pick
+      // wins over the mobile-first rule below — resolveWorkspaceMode
+      // returns 'immersive' for ANY phone load, which discarded the
+      // saved mode on every reload (and the persist effect then
+      // overwrote it). '2d' is excluded: it is never a user pick
+      // (crash cascade only, raw setter), so a crash-saved '2d'
+      // still opens immersive on the next phone load, as designed.
+      // Legacy '3d' and unknown values still fall through to the
+      // migration/default below, and a non-explicit save still goes
+      // through the old rules (first-visit default immersive; R11-3
+      // grid/2d-with-panels -> immersive).
+      if (
+        readWorkspaceModeChosen() &&
+        (saved === 'immersive' || saved === 'split' || saved === 'grid')
+      ) {
+        return saved;
+      }
       return resolveWorkspaceMode(isMobile, saved, persistedClusterHasOpenPanels());
     } catch {}
     return 'immersive';
@@ -298,9 +338,20 @@ export const App: React.FC = () => {
   // dispatcher 'setMode' command, Workspace2D's own control); the
   // crash-cascade paths keep the raw setter so a dead GPU still
   // reaches the desk.
-  const [userChoseMode, setUserChoseMode] = useState(false);
+  // R12-1 (Dec 9, 2026, live failure #7): userChoseMode used to be
+  // in-memory only (false on every load), so the render-time
+  // effective mode forced immersive on a phone after every reload
+  // even when the saved mode was the user's pick. It now initialises
+  // from the persisted explicit-choice flag, so a reload honours
+  // the pick the user made in a previous session.
+  const [userChoseMode, setUserChoseMode] = useState(() => readWorkspaceModeChosen());
   const chooseWorkspaceMode = useCallback((mode: WorkspaceMode | ((prev: WorkspaceMode) => WorkspaceMode)) => {
     setUserChoseMode(true);
+    // R12-1: persist the explicit choice itself — without this the
+    // flag above reads false on the next load and the pick is lost.
+    try {
+      localStorage.setItem(WORKSPACE_MODE_CHOSEN_KEY, '1');
+    } catch { /* storage unavailable — the pick still works this session */ }
     setWorkspaceMode(mode);
   }, []);
   const effectiveWorkspaceMode = resolveEffectiveWorkspaceMode(isMobile, workspaceMode, userChoseMode);

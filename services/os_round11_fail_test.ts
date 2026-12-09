@@ -44,8 +44,10 @@
  *  z-[1100] is trapped inside Workspace2D's z-10 stacking context,
  *  so z-order alone cannot fix it. Desk/split now caps at
  *  max(160px, 68dvh − 384px): at 1080p the cap is 350px, top ~606px
- *  — 60px below the tab row. Mobile keeps 45dvh (round 9, passed);
- *  immersive/undocked desktop caps at 45dvh, closing the
+ *  — 60px below the tab row. Mobile keeps 45dvh (round 9, passed)
+ *  except mobile Split, which gets its own lower cap in round 12
+ *  (max(120px, min(30dvh, 100dvh − 510px))) so the sheet clears the
+ *  tab row; immersive/undocked desktop caps at 45dvh, closing the
  *  previously uncapped hole.
  *  SMALL — NEW FILE appended ".md" to a name already ending in
  *  ".md" ("round10_persistence_test.md.md", seen in round 9 AND
@@ -195,8 +197,8 @@ console.log('FAIL C / FAIL B — source pins:');
   const src = readFileSync('components/spatial/NVKCommandLayer.tsx', 'utf8');
   check('desk/split console caps at max(160px, 68dvh - 384px)',
     src.includes('max-h-[max(160px,calc(68dvh-384px))]'));
-  check('mobile console keeps the round-9 45dvh cap',
-    src.includes("isMobile ? 'max-h-[45dvh] overflow-y-auto'"));
+  check('mobile console keeps the round-9 45dvh cap except mobile Split (round 12: Split clears the tabs with its own cap)',
+    src.includes("isMobileSplit ? 'max-h-[max(120px,min(30dvh,calc(100dvh-510px)))] overflow-y-auto' : 'max-h-[45dvh] overflow-y-auto'"));
   check('immersive/undocked console is capped at 45dvh (no uncapped hole)',
     src.includes(": 'max-h-[45dvh] overflow-y-auto'"));
 }

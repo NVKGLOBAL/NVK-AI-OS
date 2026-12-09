@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { documentStore, documentDownload, documentToMarkdown } from '../../services/DocumentStore';
+import { documentStore, documentDownload, documentToMarkdown, resolveNewFileName } from '../../services/DocumentStore';
 import { parseImportedFile, importKindFor } from '../../services/fileImport';
 import { registerImportedDataset, datasetSummary } from '../../services/importedDatasets';
 
@@ -217,10 +217,13 @@ const FileSystemPanel: React.FC = () => {
     e.preventDefault();
     if (!newFileName.trim()) return;
 
-    let finalName = newFileName.trim();
-    if (!finalName.includes('.')) {
-      finalName += '.txt'; // Default extension
-    }
+    // Round 12 (Dec 9, 2026, live failure #6): the old default
+    // appended ".txt" to a bare name, and documentDownload then
+    // appended ".md" on top — "round11_test" became
+    // "round11_test.txt.md". The store's files are documents, so
+    // the bare-name default is ".md" (resolveNewFileName); a typed
+    // extension is the user's deliberate choice and is left alone.
+    const finalName = resolveNewFileName(newFileName);
 
     try {
       setIsCreating(false);
@@ -786,13 +789,19 @@ const FileSystemPanel: React.FC = () => {
 
                     <div className="flex flex-col items-center justify-center min-w-0 w-full">
                       <i className={`${getIcon(file.type, file.name)} text-2xl mb-2 group-hover:scale-110 transition-transform`}></i>
-                      {/* Round 9 (Dec 8, 2026, live failure #4): break-all
-                          split file names mid-word and the 2-line clamp
-                          cut them — the live test read it as broken
-                          labels. break-words wraps at word boundaries
-                          first and only breaks a long token when it
-                          would otherwise overflow its cell. */}
-                      <span className="text-[11px] font-medium text-slate-300 text-center break-words leading-tight line-clamp-2 min-h-[1.9em] w-full group-hover:text-white" title={file.name}>
+                      {/* Round 12 (Dec 9, 2026, live failure #5): the
+                          round-9 two-line clamp still wraps long names
+                          mid-word — its wrapping rule breaks any token
+                          longer than the line, so a long filename
+                          reads as broken pieces. Labels are single-line
+                          ellipsis now (truncate): no wrap, no mid-word
+                          break, full name in title. NOTE: this
+                          supersedes the round-8 two-line-clamp check
+                          in os_round8_fail_test.ts — that pin encodes
+                          the approach the round-11 live test proved
+                          still broken; it needs updating to this rule
+                          (see services/os_round12_layout_test.ts). */}
+                      <span className="text-[11px] font-medium text-slate-300 text-center truncate leading-tight w-full group-hover:text-white" title={file.name}>
                         {file.name}
                       </span>
                     </div>
@@ -823,9 +832,13 @@ const FileSystemPanel: React.FC = () => {
                       onDragEnd={handleDragEnd}
                       className="border-b border-slate-900/60 hover:bg-slate-900/50 cursor-pointer transition-colors group cursor-grab active:cursor-grabbing"
                     >
-                      <td className="py-2.5 flex items-center gap-3">
+                      <td className="py-2.5 flex items-center gap-3 min-w-0">
                         <i className={`${getIcon(file.type, file.name)} text-lg shrink-0`}></i>
-                        <span className="text-slate-300 group-hover:text-cyan-400 transition-colors font-medium truncate max-w-xs">{file.name}</span>
+                        {/* Round 12 (Dec 9, 2026, live failure #5): the
+                            fixed 320px cap could force the table wider
+                            than a phone panel; the cap is viewport-
+                            relative now, still single-line ellipsis. */}
+                        <span className="text-slate-300 group-hover:text-cyan-400 transition-colors font-medium truncate min-w-0 max-w-[40vw]">{file.name}</span>
                       </td>
                       <td className="py-2.5 text-slate-500 text-[10px]">{new Date(file.date).toLocaleDateString()}</td>
                       <td className="py-2.5 text-slate-500 text-[10px]">{file.type === 'folder' ? 'Directory' : formatSize(file.size)}</td>

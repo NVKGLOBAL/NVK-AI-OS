@@ -221,7 +221,7 @@ check(
 check(
   'workspace shows the switched-in title from state, not the stale prop',
   workspace.includes('const [docTitle, setDocTitle] = useState<string>(initialTitle)') &&
-    workspace.includes('<span>{docTitle}</span>') &&
+    workspace.includes('<span className="truncate" title={docTitle}>{docTitle}</span>') &&
     workspace.includes('title: docTitle,'),
   'docTitle state missing in DocumentWorkspace',
 );

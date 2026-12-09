@@ -4,7 +4,7 @@ import { nvkEventBus } from '../../src/nvk/events/NVKEventBus';
 import { readCloudEnabled, setCloudEnabled } from '../../services/appBuilder';
 import { deployApp, repoNameFor } from '../../services/appDeploy';
 import { APP_PREVIEW_SELECT_EVENT, readSelectedAppPreviewArtifact } from '../../services/appPreviewSelection';
-import { preparePreviewHtml, APP_MOUNTED_MESSAGE, APP_ERROR_MESSAGE } from '../../services/appPreview';
+import { preparePreviewHtml, APP_MOUNTED_MESSAGE, APP_ERROR_MESSAGE, previewIframeNeedsScroll } from '../../services/appPreview';
 
 /**
  * App Preview panel — the builder's front end (Dec 8, 2026 upgrade).
@@ -74,8 +74,11 @@ export function AppPreviewPanel() {
   // Dec 8, 2026 (live failure #2 — chess): the preview used to show a
   // black page for a broken app with no signal at all. The injected
   // mount reporter (services/appPreview) posts started/error to the
-  // parent; this is the honest status line for it. 'waiting' + a 5s
-  // timeout covers the silent case (no signal at all).
+  // parent; this is the honest status line for it. 'waiting' + a 10s
+  // timeout covers the silent case (no signal at all). Round 12:
+  // 10s, not 5s — a three.js module fetch on a phone routinely
+  // takes longer than 5s, and a healthy viz app read as "No start
+  // signal" for it. A late mount still flips timeout to started.
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [mountStatus, setMountStatus] = useState<'waiting' | 'started' | 'error' | 'timeout'>('waiting');
   const [mountError, setMountError] = useState<string>('');
@@ -152,7 +155,7 @@ export function AppPreviewPanel() {
     setMountNote('');
     const timer = window.setTimeout(() => {
       setMountStatus((s) => (s === 'waiting' ? 'timeout' : s));
-    }, 5000);
+    }, 10000);
     const onMessage = (ev: MessageEvent) => {
       if (ev.source !== iframeRef.current?.contentWindow) return;
       if (ev.data?.type === APP_MOUNTED_MESSAGE) {
@@ -185,6 +188,25 @@ export function AppPreviewPanel() {
     };
   }, [selected?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Round 12 (Dec 9, 2026, live failure #3 — Aether Drift): the
+  // game canvas rendered BELOW the viewport in the floating preview
+  // panel and the page never scrolled to it, so on a phone the game
+  // looked absent. When the selection changes or the mount status
+  // settles, scroll the iframe into view — but only when it is
+  // actually out of view (previewIframeNeedsScroll), so an
+  // already-visible preview never yanks the page.
+  const scrollPreviewIntoView = useCallback(() => {
+    const el = iframeRef.current;
+    if (!el || typeof window === 'undefined') return;
+    const r = el.getBoundingClientRect();
+    if (previewIframeNeedsScroll(r.top, r.bottom, window.innerHeight)) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, []);
+  useEffect(() => {
+    scrollPreviewIntoView();
+  }, [selected?.id, mountStatus, scrollPreviewIntoView]);
+
   const openInNewTab = () => {
     if (!prepared.html) return;
     const blob = new Blob([prepared.html], { type: 'text/html' });
@@ -194,6 +216,10 @@ export function AppPreviewPanel() {
     // nothing happened, no signal. Say so — the fix is the browser's
     // popup permission, or Download .html.
     setOpenTabNote(w ? '' : 'Popup blocked — allow popups for this site, or use Download .html instead.');
+    // Round 12: "Open in new tab" is not the way in — popups are
+    // blocked. When it is blocked, drop the user onto the in-page
+    // preview (the view that works) instead of leaving them stuck.
+    if (!w) scrollPreviewIntoView();
   };
 
   const download = () => {
@@ -303,7 +329,7 @@ export function AppPreviewPanel() {
                   : mountStatus === 'error'
                     ? `App failed to start: ${mountError}`
                     : mountStatus === 'timeout'
-                      ? 'No start signal from the app after 5s — it may have failed to load. Check the browser console, or rebuild it.'
+                      ? 'No start signal from the app after 10s — it may have failed to load, or a 3D app may still be loading. The panel keeps listening: if the app starts late it will flip to Started. Check the browser console, or rebuild it.'
                       : 'Loading app…'}
               </p>
               <iframe
@@ -312,7 +338,7 @@ export function AppPreviewPanel() {
                 title={selected.title}
                 sandbox="allow-scripts"
                 srcDoc={prepared.html}
-                className="mt-3 w-full bg-slate-950 rounded-lg border border-zinc-700"
+                className="mt-3 w-full bg-slate-950 rounded-lg border border-zinc-700 scroll-mt-4"
                 style={{ height: 520 }}
                 // Round 11 (Dec 9, 2026, live failure #2): generated
                 // games must receive keyboard input inside the

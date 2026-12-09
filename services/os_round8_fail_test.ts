@@ -270,8 +270,8 @@ check(
   fileSystem.includes('min-w-0 overflow-hidden'),
 );
 check(
-  'long file names wrap to two lines instead of overflowing (line-clamp-2 + break-all)',
-  fileSystem.includes('line-clamp-2') && fileSystem.includes('break-all'),
+  'long file names truncate to one line with ellipsis instead of wrapping mid-word (round 12 supersedes the round-8 line-clamp-2 + break-all rule — the live round-11 test proved two-line wrapping still clipped/mangled names)',
+  fileSystem.includes('truncate') && !fileSystem.includes('line-clamp-2') && !fileSystem.includes('break-all'),
 );
 
 // ---------------------------------------------------------------- 6 — NEW FILE via the store, not the missing /api
