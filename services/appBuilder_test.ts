@@ -381,6 +381,48 @@ check('property writes do not false-positive on const names', validateAppHtml(`<
   check('marker-less part 1 fails the split without a part-2 call', split.ok === false && calls === 2, `calls=${calls}`);
 }
 
+{
+  // Round 9 (Dec 8, 2026, live failure #6): the first attempt failed
+  // SILENTLY — the user saw "split part 1 (compact retry)" with no
+  // reason the first try died, then a retry that took ~3.5 minutes.
+  // A failed first attempt must report its honest reason through
+  // onProgress BEFORE the compact retry runs.
+  const events: Array<{ stage: string; attempt: number; detail: string }> = [];
+  const onProgress = (stage: string, attempt: number, detail: string) => {
+    events.push({ stage, attempt, detail });
+  };
+  const part1 = `<!DOCTYPE html><html><head><title>T</title></head><body><h1>Hi</h1><script>var x = 1;\n${SPLIT_MARKER}`;
+  const part2 = `var y = 2; document.title = String(x + y);</script></body></html>`;
+  const fetchImpl = mockFetch([
+    mockResponse(200, { text: 'just some words, no code at all', tier: 'workers-ai' }),
+    mockResponse(200, { text: part1, tier: 'workers-ai' }),
+    mockResponse(200, { text: part2, tier: 'workers-ai' }),
+  ]);
+  const split = await trySplitGenerate('Build a habit tracker app', fetchImpl as never, 45000, undefined, onProgress);
+  check('split succeeds on the compact retry after a no-HTML first attempt', split.ok === true, JSON.stringify(split));
+  const retryEvents = events.filter((e) => e.stage === 'retry');
+  check('the failed first attempt reports a retry event before the compact retry', retryEvents.length === 1, JSON.stringify(events));
+  check(
+    'the retry event names the honest failure (no HTML in part 1)',
+    retryEvents.length === 1 && retryEvents[0].detail.includes('no HTML') && retryEvents[0].detail.includes('retrying compact'),
+    retryEvents[0]?.detail ?? '(no retry event)',
+  );
+  const retryIdx = events.findIndex((e) => e.stage === 'retry');
+  const compactIdx = events.findIndex((e) => e.stage === 'split-part-1' && e.attempt === 2);
+  check('the retry event comes before the compact part-1 call', retryIdx >= 0 && compactIdx > retryIdx, `retry=${retryIdx} compact=${compactIdx}`);
+}
+
+{
+  // Round 9: when BOTH attempts fail, the final error carries the last
+  // honest reason instead of a generic message.
+  const split = await trySplitGenerate(
+    'Build a habit tracker app',
+    mockFetch([mockResponse(200, { text: 'no code here', tier: 'workers-ai' })]) as never,
+    45000,
+  );
+  check('both-attempts-failed error names the failure', split.ok === false && split.error.includes('no HTML'), split.ok ? 'unexpected success' : split.error);
+}
+
 // --------------------------------------------------------------- validation
 console.log('VALIDATION');
 check('good app validates', validateAppHtml(GOOD_APP).ok);

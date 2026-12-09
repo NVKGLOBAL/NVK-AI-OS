@@ -960,12 +960,18 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
           stays visible and clickable; phones keep 72dvh (the sheet is
           the whole surface there). NOTE: this comment must stay OUTSIDE
           the motion.div attribute list — a JSX comment block between
-          attributes is a parse error. */}
+          attributes is a parse error.
+          Round 9 (Dec 8, 2026, live failure #4): the round-8 live test
+          showed the phone sheet at 72dvh ALSO covers the panel tabs —
+          the sheet is not "the whole surface", the tabs are the way
+          back to every panel. Phones cap at 45dvh too: the tab bar
+          stays visible and clickable above the sheet, and the sheet
+          still scrolls internally. */}
       <motion.div 
         initial={{ opacity: 0, y: -20, scale: 0.96 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ duration: 0.3, ease: 'easeOut' }}
-        className={`pointer-events-auto ${isMobile && !isMinimized ? 'bg-slate-950' : 'bg-slate-950/92'} backdrop-blur-2xl border border-cyan-500/40 rounded-2xl p-3.5 shadow-[0_0_50px_rgba(0,229,255,0.25)] flex flex-col gap-2.5 relative overflow-x-hidden ${(isMobile || isDeskMode) && !isMinimized ? `${isDeskMode ? 'max-h-[45dvh]' : 'max-h-[72dvh]'} overflow-y-auto` : 'overflow-hidden'}`}
+        className={`pointer-events-auto ${isMobile && !isMinimized ? 'bg-slate-950' : 'bg-slate-950/92'} backdrop-blur-2xl border border-cyan-500/40 rounded-2xl p-3.5 shadow-[0_0_50px_rgba(0,229,255,0.25)] flex flex-col gap-2.5 relative overflow-x-hidden ${(isMobile || isDeskMode) && !isMinimized ? 'max-h-[45dvh] overflow-y-auto' : 'overflow-hidden'}`}
       >
         {/* Subtle Cyber Glow Line */}
         <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-cyan-400 to-transparent opacity-80" />

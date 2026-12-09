@@ -1,10 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   FileText, Presentation, Download, Copy, Check, Sparkles, Plus,
   ChevronLeft, ChevronRight, Edit3, Eye, Layers, ShieldCheck, Share2
 } from 'lucide-react';
-import { documentStore, downloadDocument, readLastDocumentId, storeLastDocumentId, type StoredDocument } from '../../services/DocumentStore';
+import { documentStore, downloadDocument, onDocumentUpdated, readLastDocumentId, storeLastDocumentId, type StoredDocument } from '../../services/DocumentStore';
 
 interface Slide {
   title: string;
@@ -38,6 +38,14 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
   // reload; the Download button exports the real content as Markdown.
   // docId is null until the document has been saved once.
   const [docId, setDocId] = useState<string | null>(null);
+  // Round 9 (Dec 8, 2026, live failure #5): the open document's id
+  // in a ref, so the update subscription below always compares
+  // against the document that is actually open — not a stale closure
+  // from the first render.
+  const docIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    docIdRef.current = docId;
+  }, [docId]);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [loadNote, setLoadNote] = useState<string | null>(null);
 
@@ -94,6 +102,35 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
     load();
     return () => { cancelled = true; };
   }, [initialTitle, initialDocumentId]);
+
+  // Round 9 (Dec 8, 2026, live failure #5): the load above runs once
+  // on mount — a research run that finishes while this workspace is
+  // open wrote the new content to the store and the workspace never
+  // saw it until a reload. Subscribe to store writes: when the
+  // document that is OPEN here is updated (same id — a research
+  // re-run updates the same document by topic key), reload it in
+  // place and say so. An update to a DIFFERENT document is ignored —
+  // it must never clobber the document the user is looking at.
+  useEffect(() => {
+    return onDocumentUpdated(async (id) => {
+      if (id !== docIdRef.current) return;
+      try {
+        const stored = await documentStore.getDocument(id);
+        if (!stored) return;
+        if (stored.type === 'pitch_deck' && stored.slides && stored.slides.length > 0) {
+          setSlides(stored.slides);
+          setDocType('pitch_deck');
+        } else {
+          setDocContent(stored.content);
+          setDocType('document');
+        }
+        setCurrentSlideIndex(0);
+        setLoadNote(`Updated ${new Date(stored.updatedAt).toLocaleString()} — reloaded.`);
+      } catch {
+        /* a failed reload leaves the old content in place */
+      }
+    });
+  }, []);
 
   const buildStoredDoc = (): Omit<StoredDocument, 'id' | 'createdAt' | 'updatedAt'> => ({
     title: initialTitle,

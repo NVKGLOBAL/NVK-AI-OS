@@ -528,7 +528,14 @@ export const JarvisDesktop3D: React.FC<JarvisDesktop3DProps> = ({
           against depth. pointer-events-none — the canvas keeps every tap. */}
       <div className="absolute inset-0 z-[5] pointer-events-none" style={{ background: 'radial-gradient(ellipse at center, transparent 52%, rgba(2, 6, 23, 0.6) 100%)' }} aria-hidden="true" />
 
-      <Canvas shadows={false} dpr={dpr} onCreated={({ scene }) => { (sceneRef.current as any) = scene; }}>
+      {/* Round 9 (Dec 8, 2026, live failure #1): the canvas MUST be
+          transparent — the deterministic CSS orb (CssOrbGlow) is the
+          orb whenever the scene draws nothing, and an opaque black
+          canvas over it is exactly the "large flat black disc" the
+          live test saw. alpha:true + clear alpha 0 (r3f default clear
+          alpha with alpha:true) + a transparent wrapper: the CSS glow
+          shows through every empty pixel. */}
+      <Canvas shadows={false} dpr={dpr} gl={{ alpha: true, antialias: true }} style={{ background: 'transparent' }} onCreated={({ scene }) => { (sceneRef.current as any) = scene; }}>
         <PerspectiveCamera makeDefault position={[0, 0, isMobile ? 25 : 20]} fov={isMobile ? 65 : 50} />
         <OrbitControls 
           ref={controlsRef}

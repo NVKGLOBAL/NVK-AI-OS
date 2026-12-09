@@ -73,9 +73,15 @@ check(
   'panel sheets cap to the viewport width (850px sheets cut toolbars off at 640px)',
   orbSystem.includes('panelSheetWidth') && orbSystem.includes('Math.min(850, window.innerWidth - 16)'),
 );
+// Round 9 (Dec 8, 2026, live failure #1): the old max-md:scale-[0.62]
+// shrank the 220px face to ~136px — still a dark disc the size of the
+// green core, which read as "a black disc" live. Phones now get the
+// 44px mini face (as in Split), so the glowing green core stays
+// visible around it and the face covers less of the orbiting panel
+// labels; the scale wrapper is gone.
 check(
   'narrow face shrinks so it covers less of the orbiting panel labels',
-  orbSystem.includes('max-md:scale-[0.62]'),
+  orbSystem.includes("size={isMobile ? 'mini' : 'stage'}") && !orbSystem.includes('max-md:scale-[0.62]'),
 );
 
 // ---------------------------------------------------------------- 5 — console history

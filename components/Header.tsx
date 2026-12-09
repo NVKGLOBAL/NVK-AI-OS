@@ -104,7 +104,7 @@ export const Header: React.FC<HeaderProps> = ({
           logo mark + wordmark + ONE menu button. The full row below is
           desktop-only (hidden md:flex). */}
       <div className="w-full flex md:hidden items-center justify-between gap-3">
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 min-w-0">
           <div className="w-7 h-7 shrink-0 rounded-lg bg-cyan-500/15 border border-cyan-500/50 flex items-center justify-center shadow-[0_0_10px_rgba(6,182,212,0.3)]" aria-hidden="true">
             <svg width="13" height="12" viewBox="0 0 13 12" fill="none">
               <path d="M6.5 1.5 L12 11 H1 Z" stroke="#22d3ee" strokeWidth="1.5" strokeLinejoin="round" />
@@ -114,6 +114,20 @@ export const Header: React.FC<HeaderProps> = ({
             NVK OS <span className="text-[10px] text-cyan-400/80 font-normal shrink-0">v{PACKAGE_VERSION}</span>
           </h1>
         </div>
+        {/* Round 9 (Dec 8, 2026, live failure #3): the ACTIVE badge
+            lived only in the desktop header row (hidden md:flex), so
+            at phone width the header showed no badge even though the
+            gateway was CONNECTED. Same badge, compact, in the mobile
+            row — same interfaceActive condition as desktop. */}
+        {interfaceActive && (
+          <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-cyan-950/40 border border-cyan-500/30 text-[10px] text-cyan-400 font-mono shrink-0">
+            <span className="relative flex h-2 w-2">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75"></span>
+              <span className="relative inline-flex rounded-full h-2 w-2 bg-cyan-500"></span>
+            </span>
+            ACTIVE
+          </div>
+        )}
         <button
           onClick={() => setIsMobileMenuOpen(true)}
           className="w-11 h-11 min-h-[44px] min-w-[44px] rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-slate-700 text-slate-200 flex items-center justify-center transition-colors shrink-0 cursor-pointer"

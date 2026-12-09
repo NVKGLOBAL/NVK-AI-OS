@@ -212,14 +212,21 @@ export const Workspace2D: React.FC<Workspace2DProps> = ({
   // Round 5 (Dec 8, 2026): SPLIT mode needs the same clearance. The
   // split panel bed is nested inside the viewer div, but the dock and
   // the console still sit at the VIEWPORT bottom in split mode — the
-  // live test found the dock covering the chess pawn row and the
-  // System Monitor rows because the bed had no bottom padding. Every
-  // non-immersive mode clears the dock now.
+  // Round 9 (Dec 8, 2026, live failure #4): this root is
+  // `absolute inset-0` inside the content area, and absolute
+  // positioning IGNORES the content area's max-md:pb-[136px] — so on
+  // phones the bed ran to the very bottom of the viewport, under the
+  // console bar and under the Lattice Manager capsule, and panel
+  // content (close X, file labels, iframe buttons, document text)
+  // sat underneath them. The bed carries its own bottom padding now:
+  // 136px on phones (the console bar + live-feed pill), 188px on
+  // desktop (the dock), none in immersive (the orb stage is
+  // full-screen there by design).
   return (
     <div 
       className={`absolute inset-0 bg-slate-950 overflow-hidden flex flex-col select-none z-10 transition-colors duration-300 ${
         config.compactMode ? 'text-[11px]' : 'text-xs'
-      } ${workspaceMode !== 'immersive' && !isMobile ? 'pb-[188px]' : ''}`}
+      } ${workspaceMode !== 'immersive' ? (isMobile ? 'pb-[136px]' : 'pb-[188px]') : ''}`}
     >
       {/* Dynamic Customizable Wallpaper Overlay Backing */}
       <div className="absolute inset-0 pointer-events-none z-0 opacity-[0.09] transition-[color,background-color,border-color,text-decoration-color,fill,stroke,opacity,box-shadow,transform,translate,scale,rotate,filter,backdrop-filter] duration-500">
@@ -248,13 +255,20 @@ export const Workspace2D: React.FC<Workspace2DProps> = ({
       )}
 
       {/* Main Bar / Header */}
+      {/* Round 9 (Dec 8, 2026, live failure #4): at 640px the title
+          ("{customTitle} // SAFE WORKSPACE v…") had no truncation and
+          the right-side buttons had no shrink guard, so the title
+          clipped and overlapped the DIRECTORY row below it. The title
+          truncates now (min-w-0 + truncate on every ancestor), the
+          button group never shrinks, and "Activate 3D Matrix" hides
+          on phones — the mode switch lives in the header menu there. */}
       <div 
-        className={`flex justify-between items-center bg-black/95 px-4 h-12 shrink-0 z-[1100] border-b ${
+        className={`flex justify-between items-center gap-2 bg-black/95 px-4 h-12 shrink-0 z-[1100] border-b ${
           config.lowLagMode ? 'border-slate-800' : themeClasses.border
         }`}
       >
-        <div className="flex items-center gap-3">
-          <div className={`w-2.5 h-2.5 rounded-full bg-${themeClasses.accent}-500 ${config.lowLagMode ? '' : 'animate-pulse'} ${config.lowLagMode ? '' : themeClasses.shadow}`} />
+        <div className="flex items-center gap-3 min-w-0">
+          <div className={`w-2.5 h-2.5 shrink-0 rounded-full bg-${themeClasses.accent}-500 ${config.lowLagMode ? '' : 'animate-pulse'} ${config.lowLagMode ? '' : themeClasses.shadow}`} />
           {isEditingTitleInline ? (
             <input
               type="text"
@@ -283,15 +297,15 @@ export const Workspace2D: React.FC<Workspace2DProps> = ({
               autoFocus
             />
           ) : (
-            <div className="flex items-center gap-2">
-              <span className={`font-mono text-[10px] md:text-xs font-semibold uppercase tracking-widest ${themeClasses.text}`}>
+            <div className="flex items-center gap-2 min-w-0">
+              <span className={`font-mono text-[10px] md:text-xs font-semibold uppercase tracking-widest truncate ${themeClasses.text}`}>
                 {config.customTitle} // SAFE WORKSPACE <span className="text-slate-500 normal-case tracking-normal">v{PACKAGE_VERSION}</span>
               </span>
               <button 
                 onClick={() => {
                   setIsEditingTitleInline(true);
                 }}
-                className="p-1 text-slate-500 hover:text-white transition-colors text-[10px] cursor-pointer"
+                className="p-1 text-slate-500 hover:text-white transition-colors text-[10px] cursor-pointer shrink-0"
                 title="Edit Title"
               >
                 <i className="ri-pencil-line"></i>
@@ -301,7 +315,7 @@ export const Workspace2D: React.FC<Workspace2DProps> = ({
         </div>
         
         {/* Quick Customizer buttons and Mode Toggles */}
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2.5 shrink-0">
           {/* Quick theme circles inside header */}
           <div className="hidden sm:flex items-center gap-1.5 border-r border-white/5 pr-3 mr-2">
             {(['emerald', 'cyan', 'amber', 'amethyst', 'crimson', 'cyberpunk', 'monochrome'] as const).map(t => (
@@ -368,13 +382,15 @@ export const Workspace2D: React.FC<Workspace2DProps> = ({
             <Settings className="w-4 h-4" />
           </button>
 
-          {/* Switch matrix mode button */}
+          {/* Switch matrix mode button — hidden on phones (round 9):
+              the mode switch lives in the header menu there, and this
+              wide button was part of the 640px header overflow. */}
           <button
             onClick={() => {
               setWorkspaceMode('immersive');
               showAlert("Powering Up 3D WebGL Matrix...");
             }}
-            className={`px-3 py-1 font-mono text-[9px] uppercase font-bold rounded tracking-widest transition-colors cursor-pointer border ${themeClasses.text} ${themeClasses.border} hover:bg-white/5`}
+            className={`hidden sm:inline-block px-3 py-1 font-mono text-[9px] uppercase font-bold rounded tracking-widest transition-colors cursor-pointer border ${themeClasses.text} ${themeClasses.border} hover:bg-white/5`}
           >
             Activate 3D Matrix
           </button>
@@ -657,8 +673,13 @@ export const Workspace2D: React.FC<Workspace2DProps> = ({
               style={getCardStyle(selectedNodeId || undefined)}
             >
               {/* Tab Selector bar */}
-              <div className="flex justify-between items-center border-b border-slate-950 p-1 bg-slate-900/30 gap-2">
-                <div className="flex gap-1 overflow-x-auto scrollbar-hide py-1">
+              {/* Round 9 (Dec 8, 2026, live failure #4): the tab strip
+                  had no min-w-0, so in the justify-between row it
+                  overflowed its container instead of scrolling — tabs
+                  clipped and overlapped at the screen edge. min-w-0
+                  lets it shrink and scroll internally. */}
+              <div className="flex justify-between items-center border-b border-slate-950 p-1 bg-slate-900/30 gap-2 min-w-0">
+                <div className="flex gap-1 overflow-x-auto scrollbar-hide py-1 min-w-0">
                   {activeCluster.openNodeIds.map(nodeId => {
                     const node = activeCluster.nodes.find(n => n.id === nodeId);
                     const panelIdBase = node?.panelId.split('::')[0];
@@ -724,14 +745,14 @@ export const Workspace2D: React.FC<Workspace2DProps> = ({
                 return (
                   <div className="flex-grow overflow-hidden flex flex-col relative min-h-0">
                     {/* Header bar */}
-                    <div className="flex justify-between items-center bg-slate-900/60 border-b border-slate-900 px-3 py-1.5 select-none shrink-0">
-                      <div className="flex items-center gap-2">
-                        <i className={`${panelDef?.icon || 'ri-cpu-line'} text-xs ${themeClasses.text}`}></i>
-                        <span className="font-mono text-[9px] uppercase text-slate-200 tracking-widest">{currentActiveNode.label}</span>
-                        <span className="text-[7.5px] font-mono text-slate-600 bg-slate-950 px-1 py-0.5 rounded leading-none uppercase font-semibold">NODE {currentActiveNode.id}</span>
+                    <div className="flex justify-between items-center gap-2 bg-slate-900/60 border-b border-slate-900 px-3 py-1.5 select-none shrink-0 min-w-0">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <i className={`${panelDef?.icon || 'ri-cpu-line'} text-xs ${themeClasses.text} shrink-0`}></i>
+                        <span className="font-mono text-[9px] uppercase text-slate-200 tracking-widest truncate">{currentActiveNode.label}</span>
+                        <span className="text-[7.5px] font-mono text-slate-600 bg-slate-950 px-1 py-0.5 rounded leading-none uppercase font-semibold shrink-0">NODE {currentActiveNode.id}</span>
                       </div>
                       
-                      <div className="flex items-center gap-2.5">
+                      <div className="flex items-center gap-2.5 shrink-0">
                         <GlassmorphismSlider 
                           opacity={activeCluster.panelOpacities?.[selectedNodeId] ?? activeCluster.panelOpacity ?? 0.8}
                           onChange={(val) => {

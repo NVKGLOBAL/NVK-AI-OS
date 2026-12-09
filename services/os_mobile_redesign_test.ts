@@ -235,9 +235,15 @@ async function main(): Promise<void> {
   // literal 'max-h-[72dvh] overflow-y-auto' substring is gone. Pin
   // the pieces instead: the 72dvh phone cap, the scrollable sheet,
   // and the 46dvh message-list cap.
+  // Round 9 (Dec 8, 2026, live failure #4): the round-8 live test
+  // showed the 72dvh phone sheet ALSO covers the panel tabs — the
+  // sheet is not "the whole surface". Phones cap at 45dvh too: the tab
+  // bar stays visible above the sheet, and the sheet header (~55dvh
+  // from the top) still sits below the floating Apps button (top
+  // 108–152px), so the original Apps-button constraint still holds.
   check(
     'Composer expanded view is a sheet on mobile',
-    layer.includes("max-h-[72dvh]'") && layer.includes('overflow-y-auto') && layer.includes('max-h-[46dvh]'),
+    layer.includes('max-h-[45dvh]') && layer.includes('overflow-y-auto') && layer.includes('max-h-[46dvh]'),
   );
   check(
     'Composer collapsed bar has an expand chevron',
@@ -360,14 +366,15 @@ async function main(): Promise<void> {
     'Ret12 bare mount-expanding check is gone',
     !layer.includes("if (isMinimized && history.length > 0 && history[history.length - 1].role === 'nvk')"),
   );
-  // (b) The expanded sheet is capped at 72dvh on phones so its header
-  // (with the "−" button) stays below the floating Apps button (top
-  // 108–152px). Desk/Split caps at 45dvh so the tab bar stays visible.
-  // Round 8: the cap is a template expression now (see above), so pin
-  // the two cap values instead of the old literal substring.
+  // (b) The expanded sheet is capped at 45dvh on phones AND
+  // Desk/Split, so its header (with the "−" button) stays below the
+  // floating Apps button (top 108–152px) and the panel tab bar stays
+  // visible above the sheet. Round 9 (Dec 8, 2026, live failure #4):
+  // the old 72dvh phone cap covered the tabs — the cap is one value
+  // for both now, and 72dvh must not appear in the sheet cap.
   check(
-    'Composer expanded sheet cap is 72dvh (header below the Apps button)',
-    layer.includes("max-h-[72dvh]'") && layer.includes("max-h-[45dvh]'"),
+    'Composer expanded sheet cap is 45dvh (header below the Apps button, tabs visible)',
+    layer.includes('max-h-[45dvh]') && !layer.includes('max-h-[72dvh]'),
   );
   // (c) The 3D HUD sits above the console sheet on phones (z-1100 >
   // console z-1095) and keeps z-500 on desktop.

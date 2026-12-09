@@ -786,7 +786,13 @@ const FileSystemPanel: React.FC = () => {
 
                     <div className="flex flex-col items-center justify-center min-w-0 w-full">
                       <i className={`${getIcon(file.type, file.name)} text-2xl mb-2 group-hover:scale-110 transition-transform`}></i>
-                      <span className="text-[11px] font-medium text-slate-300 text-center break-all leading-tight line-clamp-2 min-h-[1.9em] w-full group-hover:text-white" title={file.name}>
+                      {/* Round 9 (Dec 8, 2026, live failure #4): break-all
+                          split file names mid-word and the 2-line clamp
+                          cut them — the live test read it as broken
+                          labels. break-words wraps at word boundaries
+                          first and only breaks a long token when it
+                          would otherwise overflow its cell. */}
+                      <span className="text-[11px] font-medium text-slate-300 text-center break-words leading-tight line-clamp-2 min-h-[1.9em] w-full group-hover:text-white" title={file.name}>
                         {file.name}
                       </span>
                     </div>

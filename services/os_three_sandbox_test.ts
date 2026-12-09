@@ -43,6 +43,30 @@ const orbitSrc = readFileSync('public/three-sandbox/addons/controls/OrbitControl
 check('OrbitControls imports only "three" (resolved by the import map)', orbitSrc.includes("from 'three'") && !orbitSrc.includes('http'));
 check('OrbitControls defines the controls class', orbitSrc.includes('class OrbitControls'));
 
+// 1b — the module's own dependency closure (round 9, Dec 8, 2026,
+// live failure #2): three.module.min.js imports './three.core.min.js'
+// and the file was never copied into public/ — every generated 3D
+// app's `import 'three'` failed in the preview iframe and the canvas
+// stayed black. Every relative import inside the module must resolve
+// to a file that ships, and that file must be listed in
+// THREE_SANDBOX_FILES so a deploy can never drop it again.
+import { THREE_SANDBOX_CORE, threeModuleRelativeImports } from './threeSandboxRuntime';
+const coreSize = existsSync('public/three-sandbox/three.core.min.js') ? statSync('public/three-sandbox/three.core.min.js').size : 0;
+check('three.core.min.js ships alongside the module (> 100 KB)', coreSize > 100_000, `${coreSize} bytes`);
+check('three.core.min.js is the real three core', existsSync('public/three-sandbox/three.core.min.js') && readFileSync('public/three-sandbox/three.core.min.js', 'utf8').includes('Three.js Authors') && readFileSync('public/three-sandbox/three.core.min.js', 'utf8').includes('WebGLRenderTarget'));
+check('three.core.min.js is listed as a shippable sandbox file', THREE_SANDBOX_FILES.includes(THREE_SANDBOX_CORE));
+const relativeImports = [...threeSrc.matchAll(/from\s*["'](\.[^"']+)["']/g)].map((m) => m[1]);
+const declaredImports = threeModuleRelativeImports();
+check('the module dependency list matches the module source', JSON.stringify([...new Set(relativeImports)].sort()) === JSON.stringify([...declaredImports].sort()), `source: ${[...new Set(relativeImports)]}; declared: ${declaredImports}`);
+for (const spec of declaredImports) {
+  const target = `public/three-sandbox/${spec.replace(/^\.\//, '')}`;
+  check(`module dependency ships: ${spec}`, existsSync(target), target);
+  check(`module dependency is a shippable sandbox file: ${spec}`, THREE_SANDBOX_FILES.includes(`three-sandbox/${spec.replace(/^\.\//, '')}`));
+}
+const coreSrc = readFileSync('public/three-sandbox/three.core.min.js', 'utf8');
+const coreRelativeImports = [...coreSrc.matchAll(/from\s*["'](\.[^"']+)["']/g)].map((m) => m[1]);
+check('three.core.min.js has no relative imports of its own (closure ends here)', coreRelativeImports.length === 0, coreRelativeImports.join(', '));
+
 // 2 — the import map is local-only.
 const map = threeSandboxImportMap('./');
 check('import map maps three to the local copy', map.includes('./three-sandbox/three.module.min.js'));

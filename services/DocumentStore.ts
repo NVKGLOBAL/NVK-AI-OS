@@ -231,6 +231,7 @@ export class DocumentStore {
     } else {
       memoryDocuments.set(doc.id, doc);
     }
+    notifyDocumentUpdated(doc.id);
     return doc;
   }
 
@@ -297,6 +298,7 @@ export class DocumentStore {
     } else {
       memoryDocuments.set(next.id, next);
     }
+    notifyDocumentUpdated(next.id);
     return next;
   }
 
@@ -306,14 +308,58 @@ export class DocumentStore {
       const existing = await this.db.documents.get(id);
       if (!existing) return false;
       await this.db.documents.delete(id);
+      notifyDocumentUpdated(id);
       return true;
     }
-    return memoryDocuments.delete(id);
+    const deleted = memoryDocuments.delete(id);
+    if (deleted) notifyDocumentUpdated(id);
+    return deleted;
   }
 }
 
 /** Shared store instance used by the capability and the panel. */
 export const documentStore = new DocumentStore();
+
+/**
+ * Document-update subscription (round 9, Dec 8, 2026, live failure
+ * #5): create/update wrote to the store and notified NOBODY, so a
+ * Document workspace that was already open kept showing the old
+ * content until a reload — run 2 of a research report finished and
+ * the workspace did not show the new content. The store now notifies
+ * every write: listeners get the document id, and a window event
+ * (DOCUMENT_UPDATED_EVENT) fires for subscribers that prefer events.
+ * A listener must never break the write — a throwing listener is
+ * swallowed. The workspace reloads only the document it has open.
+ */
+export type DocumentUpdatedListener = (id: string) => void;
+
+const documentUpdatedListeners = new Set<DocumentUpdatedListener>();
+
+export const DOCUMENT_UPDATED_EVENT = 'nvk-document-updated';
+
+export function onDocumentUpdated(listener: DocumentUpdatedListener): () => void {
+  documentUpdatedListeners.add(listener);
+  return () => {
+    documentUpdatedListeners.delete(listener);
+  };
+}
+
+function notifyDocumentUpdated(id: string): void {
+  for (const listener of [...documentUpdatedListeners]) {
+    try {
+      listener(id);
+    } catch {
+      /* a listener must never break the write */
+    }
+  }
+  try {
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent(DOCUMENT_UPDATED_EVENT, { detail: { id } }));
+    }
+  } catch {
+    /* non-DOM environment — listeners above are the channel */
+  }
+}
 
 /**
  * Last-opened document pointer (Dec 8, 2026, live failure #6): the

@@ -8,6 +8,15 @@
  *   public/three-sandbox/three.module.min.js   — three r177, minified
  *     (337 KB, copied from node_modules/three at build time; Vite
  *     copies public/ verbatim into dist/, so it ships with the OS)
+ *   public/three-sandbox/three.core.min.js     — three r177 core
+ *     (376 KB, same source). three.module.min.js is NOT self-contained:
+ *     it imports './three.core.min.js' (twice), and the file was never
+ *     copied into public/ — every generated 3D app's `import 'three'`
+ *     failed with "Failed to fetch dynamically imported module" and
+ *     the canvas stayed black (round 8, Dec 8, 2026, live failure #2).
+ *     Proven in a real headless browser: the import fails without the
+ *     file and succeeds with it, in the sandboxed srcdoc iframe and
+ *     at top level alike. three.core.min.js has no imports of its own.
  *   public/three-sandbox/addons/controls/OrbitControls.js — OrbitControls
  *     (imports 'three', resolved by the import map below)
  *
@@ -36,10 +45,24 @@
 
 export const THREE_SANDBOX_DIR = 'three-sandbox';
 export const THREE_SANDBOX_MODULE = `${THREE_SANDBOX_DIR}/three.module.min.js`;
+/** three.module.min.js imports this sibling — it must ship with it (round 9). */
+export const THREE_SANDBOX_CORE = `${THREE_SANDBOX_DIR}/three.core.min.js`;
 export const THREE_SANDBOX_ORBIT_CONTROLS = `${THREE_SANDBOX_DIR}/addons/controls/OrbitControls.js`;
 
 /** Files that must ship alongside a generated 3D app. */
-export const THREE_SANDBOX_FILES = [THREE_SANDBOX_MODULE, THREE_SANDBOX_ORBIT_CONTROLS];
+export const THREE_SANDBOX_FILES = [THREE_SANDBOX_MODULE, THREE_SANDBOX_CORE, THREE_SANDBOX_ORBIT_CONTROLS];
+
+/**
+ * The relative imports inside three.module.min.js — the files it needs
+ * next to it at runtime. Pure (no FS): callers resolve these against
+ * public/ or dist/ and fail the build/deploy when one is missing.
+ * Round 9 (Dec 8, 2026): this list is what the missing-file bug was —
+ * the module's own dependency was never listed anywhere, so nothing
+ * checked it.
+ */
+export function threeModuleRelativeImports(): string[] {
+  return ['./three.core.min.js'];
+}
 
 /**
  * Import map for a generated 3D app. `base` is the path prefix from

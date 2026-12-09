@@ -10,6 +10,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { reportOrbFps, ORB_QUALITY_CONFIGS, type OrbQuality } from '../services/orbPerformance';
 import { CSS3DRenderer, CSS3DObject } from 'three/addons/renderers/CSS3DRenderer.js';
 import { gsap } from 'gsap';
+import { useIsMobile } from '../lib/useIsMobile';
 import { CyberSynth, playHaptic } from '../lib/soundEffects';
 import { resolveAxiomPanelId, AXIOM_TAP_TOLERANCE_UNITS } from '../lib/axiomPanelMapping';
 import { NvkAvatarFace, avatarModeForOrbState } from './visuals/NvkAvatarFace';
@@ -366,6 +367,11 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
   negentropyOverride,
 }) => {
   const mountRef = useRef<HTMLDivElement>(null);
+  // Round 9 (Dec 8, 2026, live failure #1): on phones the 220px face
+  // is a dark disc the size of the green core itself — it covered the
+  // orb and read as "a black disc". Phones get the 44px mini face (as
+  // in Split), so the glowing green core stays visible around it.
+  const isMobile = useIsMobile();
   const navigationInputRef = useRef<NavigationInput | null>(null);
   const flightInputRef = useRef<FlightInput | null>(null);
   const [panelContainers, setPanelContainers] = useState<Record<string, HTMLDivElement>>({});
@@ -1094,6 +1100,12 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
     try {
         renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
         rendererRef.current = renderer;
+        // Round 9 (Dec 8, 2026, live failure #1): alpha:true alone
+        // does not guarantee a transparent canvas — set the clear
+        // color's alpha to 0 explicitly, so the deterministic CSS orb
+        // (CssOrbGlow, rendered under the canvas) shows through
+        // wherever the scene draws nothing instead of opaque black.
+        renderer.setClearColor(0x000000, 0);
         // Dec 8, 2026 (live failure #1 — blown-out white disc): the
         // core shader writes HDR-ish values (lighting capped at 1.6)
         // and the composer had NO OutputPass, so those values went
@@ -1696,6 +1708,16 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
             onUpdate: () => controls.update()
         });
     }
+    // Round 9 (Dec 8, 2026, live failure #1): after a reload the orb
+    // was not in the camera view (empty black space). The camera is
+    // constructed at z=25 with a (0,0,0) target, but nothing ever
+    // asserted that framing after mount — any post-init camera move
+    // (follow tween, controls settle) could leave the orb off-screen
+    // with no path back. Frame it explicitly on mount: orb centred,
+    // camera at (0,0,25), controls target at the origin, update now.
+    camera.position.set(0, 0, 25);
+    controls.target.set(0, 0, 0);
+    controls.update();
 
     // Helper to restore base points configurations
     const restorePointsBase = (points: THREE.Points) => {
@@ -3744,8 +3766,8 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
           panel is open the face hides; it returns when the last panel
           closes. The face is the orb's identity, not a cover. */}
       {openNodeIds.length === 0 && (
-        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20 pointer-events-none max-md:scale-[0.62]">
-          <NvkAvatarFace mode={avatarModeForOrbState(nvkOrbState)} />
+        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20 pointer-events-none">
+          <NvkAvatarFace size={isMobile ? 'mini' : 'stage'} mode={avatarModeForOrbState(nvkOrbState)} />
         </div>
       )}
 

@@ -169,6 +169,14 @@ interface NvkAvatarFaceProps {
 
 export function NvkAvatarFace({ mode, size = 'stage', avatarId }: NvkAvatarFaceProps) {
   const [stillFailed, setStillFailed] = useState(false);
+  // Round 9 (Dec 8, 2026, live failure #1): the still <img> used to
+  // render immediately, so between mount and its 404 the browser
+  // painted its broken-image "?" over the orb — the live immersive
+  // test saw exactly that. The still now stays invisible until its
+  // onLoad proves it exists; until then (and forever when it 404s)
+  // the procedural face underneath is what the user sees. There is
+  // no window in which a broken-image icon can appear.
+  const [stillLoaded, setStillLoaded] = useState(false);
   // The user's saved face, live-updated when AvatarFacePicker saves a
   // new pick (AVATAR_FACE_CHANGED_EVENT). An explicit avatarId prop wins.
   const [savedId, setSavedId] = useState<number>(() => getSavedAvatarId());
@@ -184,10 +192,12 @@ export function NvkAvatarFace({ mode, size = 'stage', avatarId }: NvkAvatarFaceP
   }, []);
 
   const entry = getAvatarEntry(avatarId ?? savedId);
-  // A new face resets the load-failure state: a failed #7 must not
-  // hide a good #1 picked afterwards.
+  // A new face resets the load state: a failed #7 must not hide a
+  // good #1 picked afterwards, and a new pick must not flash the old
+  // still while it loads.
   useEffect(() => {
     setStillFailed(false);
+    setStillLoaded(false);
   }, [entry.id]);
 
   // Dec 8, 2026 (live failure #1): the split-stage face was 76px over
@@ -227,29 +237,11 @@ export function NvkAvatarFace({ mode, size = 'stage', avatarId }: NvkAvatarFaceP
       ? '0 0 54px rgba(16,185,129,0.75), 0 0 110px rgba(0,255,179,0.4)'
       : '0 0 42px rgba(16,185,129,0.55), 0 0 90px rgba(0,255,179,0.25)';
 
-  // Dec 8, 2026 (Phase 2): if the still image itself cannot load
-  // (the WebP stills are not on GitHub — snapshot push is text-only),
-  // render the designed procedural face instead of hiding. A
-  // broken-image icon over the glowing core would be worse than no
-  // face, and a blank hole where the face of the OS belongs is worse
-  // than the procedural face. Hiding survives only as the last
-  // resort — and the inline SVG cannot 404, so there is no path left
-  // that hides the face.
-  const faceContent = stillFailed ? (
-    <NvkProceduralFace
-      label={`NVK — ${entry.name} (procedural face)`}
-      className={`absolute inset-0 w-full h-full ${imgMotion}`}
-    />
-  ) : (
-    <img
-      src={avatarFaceSrc(entry.id)}
-      alt="NVK"
-      draggable={false}
-      onError={() => setStillFailed(true)}
-      className={`absolute inset-0 w-full h-full object-cover ${imgMotion}`}
-    />
-  );
-
+  // Dec 8, 2026 (Phase 2, reworked round 9): the procedural face is
+  // the permanent base layer — it can never 404 — and the still image
+  // sits on top of it, invisible until onLoad proves it loaded. A
+  // still that 404s unmounts via stillFailed and the procedural face
+  // is already there; there is no broken-image window and no hole.
   return (
     <div
       className={`relative ${sizeCls} rounded-full overflow-hidden pointer-events-none select-none`}
@@ -257,11 +249,22 @@ export function NvkAvatarFace({ mode, size = 'stage', avatarId }: NvkAvatarFaceP
       role="img"
       aria-label={`NVK — ${entry.name}`}
     >
-      {/* Face still (library pick): the face, in every mode, until armor videos exist.
-          Procedural CSS motion makes idle/working real — see header.
-          If the still 404s, the procedural face above wears the same
-          motion and ring instead of leaving a hole. */}
-      {faceContent}
+      {/* Procedural face — always present, the base the still covers. */}
+      <NvkProceduralFace
+        label={`NVK — ${entry.name} (procedural face)`}
+        className={`absolute inset-0 w-full h-full ${imgMotion}`}
+      />
+      {/* Face still (library pick): visible only after it loads. */}
+      {!stillFailed && (
+        <img
+          src={avatarFaceSrc(entry.id)}
+          alt="NVK"
+          draggable={false}
+          onLoad={() => setStillLoaded(true)}
+          onError={() => setStillFailed(true)}
+          className={`absolute inset-0 w-full h-full object-cover ${imgMotion} transition-opacity duration-300 ${stillLoaded ? 'opacity-100' : 'opacity-0'}`}
+        />
+      )}
       {/* Green ring: the face sits inside the glowing core. Spins while
           working, breathes while idle, holds while still. */}
       <div className={`absolute inset-0 rounded-full border-2 ${ringMotion}`} aria-hidden="true" />

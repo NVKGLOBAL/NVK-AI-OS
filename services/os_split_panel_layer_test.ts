@@ -119,8 +119,13 @@ check(
 );
 check(
   'round 5: Split panel bed clears the dock (188px) so no content sits under it',
-  workspace2d.includes("workspaceMode !== 'immersive' && !isMobile ? 'pb-[188px]'"),
+  workspace2d.includes("workspaceMode !== 'immersive' ? (isMobile ? 'pb-[136px]' : 'pb-[188px]') : ''"),
   'the pb condition still excludes split mode',
+);
+check(
+  'round 9: the phone panel bed clears the console bar (136px) — the absolute bed ignores the content area padding',
+  workspace2d.includes("'pb-[136px]'") && workspace2d.includes('absolute inset-0'),
+  'no mobile bottom padding on the panel bed',
 );
 check(
   'round 5: grid card headers are clickable to focus the panel',

@@ -824,6 +824,21 @@ export async function trySplitGenerate(
   onProgress?: (stage: string, attempt: number, detail: string) => void,
 ): Promise<{ ok: true; html: string; tier?: string; model?: string } | { ok: false; error: string }> {
   const debug = typeof process !== 'undefined' && process.env?.NVK_BUILD_DEBUG === '1';
+  // Round 9 (Dec 8, 2026, live failure #6): the first attempt used to
+  // fail SILENTLY — every failure path here only wrote to console.error
+  // (debug-gated) and `continue`d, so the user saw "split part 1
+  // (compact retry)" with no reason the first try died, then a retry
+  // that took ~3.5 minutes. A failure that has a retry coming now
+  // reports its honest reason through onProgress first (the console
+  // feed shows it, same as buildApp's outer retry); the final error
+  // carries the last reason instead of a generic message.
+  let lastError = 'split generation failed on both attempts (full + compact part 1)';
+  const reportAttemptFailure = (compact: boolean, reason: string) => {
+    lastError = reason;
+    if (!compact) {
+      onProgress?.('retry', 1, `attempt 1 failed — ${reason} — retrying compact`);
+    }
+  };
   for (const compact of [false, true]) {
     try {
       onProgress?.('split-part-1', compact ? 2 : 1, compact ? 'split part 1 (compact retry)' : 'split part 1 — skeleton + first half of the script');
@@ -831,6 +846,7 @@ export async function trySplitGenerate(
       const part1Text = extractHtml(part1.text) ?? part1.text.trim();
       if (!part1Text.includes('<!DOCTYPE html>') && !part1Text.toLowerCase().includes('<!doctype html>')) {
         if (debug) console.error(`[split] part 1 (compact=${compact}) contained no HTML; reply head: ${part1.text.slice(0, 120)}`);
+        reportAttemptFailure(compact, 'part 1 contained no HTML (gateway reply was not a page)');
         continue;
       }
       // Round 5: part 1 MUST end at the marker. The live chess run
@@ -841,6 +857,7 @@ export async function trySplitGenerate(
       // skip part 2 (saves a call) and retry compact.
       if (!part1Text.includes(SPLIT_MARKER)) {
         if (debug) console.error(`[split] part 1 (compact=${compact}) ignored the stop marker — wrote a complete file instead; retrying compact`);
+        reportAttemptFailure(compact, 'part 1 ignored the stop marker — wrote a complete file instead of stopping');
         continue;
       }
       const tail = part1Text.slice(-500);
@@ -865,11 +882,14 @@ export async function trySplitGenerate(
           part2Text = `${part2Text}\n${cont.text}`;
         } catch (e) {
           if (debug) console.error(`[split] continuation call failed (compact=${compact}): ${String((e as Error)?.message || e)}`);
+          reportAttemptFailure(compact, `part 2 was cut off and the continuation call failed (${String((e as Error)?.message || e).slice(0, 100)})`);
+          continue;
         }
       }
       let assembled = assembleSplitParts(part1Text, part2Text);
       if (!assembled) {
         if (debug) console.error(`[split] assembly produced nothing (compact=${compact})`);
+        reportAttemptFailure(compact, 'part 1 + part 2 could not be assembled into one file');
         continue;
       }
       // Round 7: targeted repairs (duplicate declaration, classic
@@ -880,16 +900,20 @@ export async function trySplitGenerate(
       const check = validateAppHtml(assembled);
       if (!check.ok) {
         if (debug) console.error(`[split] assembly failed validation (compact=${compact}): ${check.errors.join('; ')}`);
+        reportAttemptFailure(compact, `assembled file failed validation (${check.errors.join('; ').slice(0, 120)})`);
         continue;
       }
       return { ok: true, html: assembled, tier: part2.tier ?? part1.tier, model: part2.model ?? part1.model };
     } catch (e) {
       if (debug) console.error(`[split] transport error (compact=${compact}): ${String((e as Error)?.message || e)}`);
-      if (!compact) continue;
+      if (!compact) {
+        reportAttemptFailure(compact, `gateway call failed (${String((e as Error)?.message || e).slice(0, 100)})`);
+        continue;
+      }
       return { ok: false, error: String((e as Error)?.message || e) };
     }
   }
-  return { ok: false, error: 'split generation failed on both attempts (full + compact part 1)' };
+  return { ok: false, error: lastError };
 }
 
 export interface BuildAppOptions {

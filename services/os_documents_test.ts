@@ -22,7 +22,7 @@
  * in-memory fallback — the same API, same round-trip; in the browser
  * the Dexie table is the durable store.
  */
-import { DocumentStore, documentStore, documentDownload, documentToMarkdown } from './DocumentStore';
+import { DocumentStore, documentStore, documentDownload, documentToMarkdown, onDocumentUpdated } from './DocumentStore';
 import { capabilityRegistry } from '../src/nvk/capabilities/CapabilityRegistry';
 
 let failures = 0;
@@ -89,6 +89,25 @@ check('created document has a stable id and timestamps',
   const reloaded = await new DocumentStore().getDocument(created.id);
   check('updated content reads back through a fresh handle',
     reloaded !== undefined && reloaded.content.includes('Edited content, still real.'));
+}
+{
+  // Round 9 (Dec 8, 2026, live failure #5): a research re-run updated
+  // the open document and the workspace never saw it until a reload —
+  // writes notified nobody. Every write now notifies subscribers with
+  // the document id, and unsubscribe stops the notifications.
+  const seen: string[] = [];
+  const unsubscribe = onDocumentUpdated((id) => { seen.push(id); });
+  const sub = await documentStore.createDocument({ title: 'NVK Global — Subscription Probe', type: 'document', content: 'v1' });
+  check('create notifies subscribers with the new document id', seen.includes(sub.id), JSON.stringify(seen));
+  await documentStore.updateDocument(sub.id, { content: 'v2 — research run 2' });
+  check('update notifies subscribers with the same id', seen.filter((id) => id === sub.id).length === 2, JSON.stringify(seen));
+  const other = await documentStore.createDocument({ title: 'NVK Global — Other Doc', type: 'document', content: 'other' });
+  check('a different document notifies with its own id', seen.includes(other.id), JSON.stringify(seen));
+  unsubscribe();
+  await documentStore.updateDocument(sub.id, { content: 'v3 — after unsubscribe' });
+  check('unsubscribe stops notifications', seen.filter((id) => id === sub.id).length === 2, JSON.stringify(seen));
+  await documentStore.deleteDocument(sub.id);
+  await documentStore.deleteDocument(other.id);
 }
 {
   const deleted = await documentStore.deleteDocument(created.id);

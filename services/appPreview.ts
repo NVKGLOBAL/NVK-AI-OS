@@ -124,6 +124,16 @@ export const MOUNT_REPORTER_SCRIPT = `<script>
 // no matter what the minifier names the function itself.
 const assessRendered = ${assessRendered.toString()};
 window.addEventListener('error', function (ev) { try { parent.postMessage({ type: '${APP_ERROR_MESSAGE}', message: String(ev.message || (ev.error && ev.error.message) || 'unknown error') }, '*'); } catch (e) {} });
+// R9-2 (2026-12-08, round-8 live failure #2): a failed STATIC module
+// import (e.g. three.js not loading) fires an error event on the
+// <script> element — it does NOT bubble to window, so the bubble-phase
+// listener above never saw it and the app sat black with "App started"
+// and no error. A capture-phase listener DOES see resource errors:
+// ev.target is the failed element (window for runtime errors, which
+// the bubble listener already reports — skip those here so nothing is
+// posted twice). A failed module script posts its src so the panel
+// can say which file did not load instead of "Script error."
+window.addEventListener('error', function (ev) { try { var t = ev.target; if (t && t !== window && t.tagName === 'SCRIPT') { parent.postMessage({ type: '${APP_ERROR_MESSAGE}', message: 'module failed to load: ' + String(t.src || t.textContent || 'inline script') }, '*'); } } catch (e) {} }, true);
 window.addEventListener('unhandledrejection', function (ev) { try { parent.postMessage({ type: '${APP_ERROR_MESSAGE}', message: 'unhandled rejection: ' + String((ev.reason && ev.reason.message) || ev.reason || 'unknown') }, '*'); } catch (e) {} });
 window.addEventListener('load', function () { try { var a = assessRendered(document); parent.postMessage({ type: '${APP_MOUNTED_MESSAGE}', hasChess: !!window.NVKChess, hasGame: !!window.NVKGame, rendered: a.rendered, renderDetail: a.detail }, '*'); } catch (e) {} });
 </script>`;
