@@ -267,8 +267,8 @@ check('fragment shader has coreGlow base term', src.includes('float coreGlow = d
 check('idle orb colour is sovereign green, not cyan', src.includes('new THREE.Vector3(0.03, 1.0, 0.28)'));
 check('flow lines stand on their own, not on torusCore alone', src.includes('float flowLine = smoothstep(0.7, 1.0, spiralFlow) * (0.3 + torusCore);'));
 check('grid stands on its own, not on torusCore alone', src.includes('(0.3 + torusCore * 0.45)'));
-check('lighting is capped so the rim cannot blow out white', src.includes('lighting = min(lighting, vec3(1.6));'));
-check('bloom no longer fires on the whole disc', src.includes('bloomPass.threshold = 0.5;'));
+check('lighting is capped so the rim cannot blow out white', src.includes('lighting = min(lighting, vec3(1.1));'));
+check('bloom no longer fires on the whole disc', src.includes('bloomPass.threshold = 0.9;') && src.includes('bloomPass.strength = 0.4;'));
 check('orb subscribes to the event bus for activity', src.includes("nvkEventBus.subscribe") && src.includes("orbActivityRef.current = 1.0;"));
 check('animate loop writes uActivity to the shader', src.includes('uniforms.uActivity'));
 

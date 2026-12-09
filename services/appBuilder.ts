@@ -666,6 +666,101 @@ export function stripLeadingProse(code: string): string {
  * the common split failure, and a shorter part 1 fits. Returns
  * { ok, html } or { ok: false, error }.
  */
+/**
+ * Round 7 (Dec 8, 2026, live failure #2): the split chess part 2
+ * re-declared `board` (part 1's THREE.Mesh) as its logical board
+ * array — "Identifier 'board' has already been declared" — and the
+ * whole build failed outright. The part-2 prompt already lists part
+ * 1's declarations, but the model re-declares anyway. Targeted
+ * repair: rename the SECOND (and later) declaration of a name — and
+ * every use of it after that point in the same script — to
+ * `<name>Part2`. Part 1's binding is untouched; part 2 gets its own
+ * variable. Applied ONLY when validation names a duplicate —
+ * never a blanket rewrite. A file that parses with a possibly-wrong
+ * reference beats a file that cannot parse; the mount reporter
+ * (services/appPreview.ts) catches a runtime break honestly.
+ */
+export function repairDuplicateDeclarations(html: string): string {
+  return html.replace(/<script(?![^>]*\bsrc\b)([^>]*)>([\s\S]*?)<\/script>/gi, (whole, attrs, code) => {
+    const decls: { name: string; index: number }[] = [];
+    const re = /(?:^|[;{}])\s*(?:var|let|const)\s+([A-Za-z_$][\w$]*)/gm;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(code)) !== null) decls.push({ name: m[1], index: m.index });
+    const fnRe = /function\s+([A-Za-z_$][\w$]*)\s*\(/g;
+    while ((m = fnRe.exec(code)) !== null) decls.push({ name: m[1], index: m.index });
+    const seen = new Set<string>();
+    const renames: { name: string; at: number }[] = [];
+    for (const d of decls.sort((a, b) => a.index - b.index)) {
+      if (!seen.has(d.name)) seen.add(d.name);
+      else renames.push({ name: d.name, at: d.index });
+    }
+    if (renames.length === 0) return whole;
+    let out = code as string;
+    // Last to first, so earlier positions stay valid.
+    for (const r of renames.sort((a, b) => b.at - a.at)) {
+      const newName = `${r.name}Part2`;
+      const before = out.slice(0, r.at);
+      const after = out.slice(r.at);
+      out = before + after.replace(new RegExp(`\\b${r.name}\\b`, 'g'), newName);
+    }
+    return `<script${attrs}>${out}</script>`;
+  });
+}
+
+/**
+ * Round 7 (Dec 8, 2026, live failure #2): a single attempt failed
+ * with "Cannot use import statement outside a module" — the model
+ * put `import` statements in a CLASSIC <script>. Repair: promote
+ * any classic script that contains import/export statements to a
+ * module script. Applied ONLY when validation names that error.
+ */
+export function repairModuleScript(html: string): string {
+  return html.replace(/<script(?![^>]*\bsrc\b)([^>]*)>([\s\S]*?)<\/script>/gi, (whole, attrs, code) => {
+    if (/type\s*=\s*["']module["']/i.test(attrs)) return whole;
+    const hasImportExport =
+      /\bimport\s+[\s\S]*?\bfrom\s+['"]/.test(code) ||
+      /^\s*import\s+['"]/m.test(code) ||
+      /\bexport\s+(default\s+)?(function|const|let|var|class|\{)/.test(code);
+    if (!hasImportExport) return whole;
+    const cleanAttrs = (attrs as string).replace(/\s*type\s*=\s*["'][^"']*["']/i, '');
+    return `<script type="module"${cleanAttrs}>${code}</script>`;
+  });
+}
+
+/**
+ * Targeted repair pass: when validation fails with a
+ * duplicate-declaration or a classic-script import error, fix that
+ * exact defect and re-validate. Returns the (possibly repaired) html
+ * plus which repairs ran. Never weakens validation — the repaired
+ * file must still pass the full validator.
+ */
+export function repairAppHtml(html: string): { html: string; repaired: string[] } {
+  let out = html;
+  const repaired: string[] = [];
+  let check = validateAppHtml(out);
+  if (check.errors.some((e) => e.includes('has already been declared'))) {
+    const fixed = repairDuplicateDeclarations(out);
+    if (fixed !== out) {
+      out = fixed;
+      repaired.push('duplicate-declaration');
+      check = validateAppHtml(out);
+    }
+  }
+  if (check.errors.some((e) => e.includes('import statement outside a module'))) {
+    const fixed = repairModuleScript(out);
+    if (fixed !== out) {
+      out = fixed;
+      repaired.push('classic-to-module');
+      check = validateAppHtml(out);
+    }
+  }
+  return { html: out, repaired };
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export interface SplitPrompts {
   part1: (request: string, compact: boolean) => string;
   part2: (request: string, tail: string, declared?: { names: string[]; elementIds: string[] }) => string;
@@ -676,10 +771,12 @@ export async function trySplitGenerate(
   fetchImpl: FetchFn,
   timeoutMs: number = GATEWAY_TIMEOUT_MS,
   prompts: SplitPrompts = { part1: buildPart1Prompt, part2: buildPart2Prompt },
+  onProgress?: (stage: string, attempt: number, detail: string) => void,
 ): Promise<{ ok: true; html: string; tier?: string; model?: string } | { ok: false; error: string }> {
   const debug = typeof process !== 'undefined' && process.env?.NVK_BUILD_DEBUG === '1';
   for (const compact of [false, true]) {
     try {
+      onProgress?.('split-part-1', compact ? 2 : 1, compact ? 'split part 1 (compact retry)' : 'split part 1 — skeleton + first half of the script');
       const part1 = await callCodexaText(prompts.part1(request, compact), fetchImpl, timeoutMs);
       const part1Text = extractHtml(part1.text) ?? part1.text.trim();
       if (!part1Text.includes('<!DOCTYPE html>') && !part1Text.toLowerCase().includes('<!doctype html>')) {
@@ -698,12 +795,37 @@ export async function trySplitGenerate(
       }
       const tail = part1Text.slice(-500);
       const declared = declaredInPart1(part1Text);
+      onProgress?.('split-part-2', compact ? 2 : 1, compact ? 'split part 2 (compact retry)' : 'split part 2 — rules / mechanics to </html>');
       const part2 = await callCodexaText(prompts.part2(request, tail, declared), fetchImpl, timeoutMs);
-      const assembled = assembleSplitParts(part1Text, part2.text);
+      // Round 7 (Dec 8, 2026, live failure #2): part 2 itself can
+      // truncate — no closing </html> — and the assembled file then
+      // fails validation as truncated. One continuation call picks
+      // up where part 2 stopped instead of throwing the whole split
+      // away.
+      let part2Text = part2.text;
+      if (!part2Text.toLowerCase().includes('</html>')) {
+        onProgress?.('split-continue', compact ? 2 : 1, 'part 2 was cut off — asking the model to finish it');
+        try {
+          const cont = await callCodexaText(
+            `Continue the HTML file where you stopped — do NOT repeat anything, do NOT start over. The last lines you wrote were:\n${part2Text.slice(-500)}\n\nFinish the remaining JavaScript, then close </script>, </body> and </html>. Return ONLY the continuation code, no explanation.`,
+            fetchImpl,
+            timeoutMs,
+          );
+          part2Text = `${part2Text}\n${cont.text}`;
+        } catch (e) {
+          if (debug) console.error(`[split] continuation call failed (compact=${compact}): ${String((e as Error)?.message || e)}`);
+        }
+      }
+      let assembled = assembleSplitParts(part1Text, part2Text);
       if (!assembled) {
         if (debug) console.error(`[split] assembly produced nothing (compact=${compact})`);
         continue;
       }
+      // Round 7: targeted repairs (duplicate declaration, classic
+      // import) before the validation gate — a split that only fails
+      // on a re-declared name is fixable, not a failed build.
+      const repaired = repairAppHtml(assembled);
+      if (repaired.repaired.length > 0) assembled = repaired.html;
       const check = validateAppHtml(assembled);
       if (!check.ok) {
         if (debug) console.error(`[split] assembly failed validation (compact=${compact}): ${check.errors.join('; ')}`);
@@ -723,6 +845,13 @@ export interface BuildAppOptions {
   cloudEnabled?: boolean;
   fetchImpl?: FetchFn;
   timeoutMs?: number;
+  /** Real progress for the user: (stage, attempt, detail). The
+   * registry publishes these to the live feed so a 1–3 minute build
+   * is visibly working, not a silent stall. */
+  onProgress?: (stage: string, attempt: number, detail: string) => void;
+  /** Outer pipeline attempts (default 3). Each attempt runs the
+   * full pipeline (game split + single + repair). */
+  maxAttempts?: number;
 }
 
 /**
@@ -752,24 +881,21 @@ async function tryGenerate(
 }
 
 /**
- * Build an app for the prompt. Round 5 (Dec 8, 2026 — NvK):
- * GENERATION, not templates. When cloud generation is on, every
- * request goes through the gateway — a template never satisfies a
- * prompt the model is supposed to prove it can build (chess, Aether
- * Drift, the 50-prompt suite). Templates are the OFFLINE fallback
- * only (cloud off). Games split first (two bounded calls with
- * game-aware prompts); everything else tries a single call, then the
- * split path on truncation, then one repair retry. Throws an honest
- * error on failure — never a placeholder, never a fake success.
+ * One full build pipeline: games split first, everything else a
+ * single attempt, then the split path on truncation, then one repair
+ * retry. Throws an honest APP_GENERATION_FAILED on failure — never a
+ * placeholder, never a fake success. Called by buildApp, which
+ * retries the whole pipeline (round 7: the gateway is flaky, roughly
+ * a coin flip per attempt — one pipeline pass is not enough).
  */
-export async function buildApp(prompt: string, opts: BuildAppOptions = {}): Promise<BuiltApp> {
+async function attemptBuild(prompt: string, opts: BuildAppOptions, attemptNo: number): Promise<BuiltApp> {
   const request = (prompt || '').trim();
-  if (!request) throw new Error('APP_BUILD_EMPTY: no request was given — say what app to build.');
   const id = `app-${Date.now()}`;
 
   const cloudOn = opts.cloudEnabled ?? readCloudEnabled();
   const fetchImpl = opts.fetchImpl ?? fetch;
   const timeoutMs = opts.timeoutMs ?? BUILD_GATEWAY_TIMEOUT_MS;
+  const onProgress = opts.onProgress;
 
   if (!cloudOn) {
     const template = detectTemplate(request);
@@ -805,7 +931,7 @@ export async function buildApp(prompt: string, opts: BuildAppOptions = {}): Prom
     const split = await trySplitGenerate(request, fetchImpl, timeoutMs, {
       part1: chess ? buildChessPart1Prompt : buildGamePart1Prompt,
       part2: chess ? buildChessPart2Prompt : buildGamePart2Prompt,
-    });
+    }, onProgress);
     if (split.ok) {
       const gameCheck = chess ? validateChessApp(split.html) : validateGameApp(split.html);
       const htmlCheck = validateAppHtml(split.html);
@@ -832,11 +958,22 @@ export async function buildApp(prompt: string, opts: BuildAppOptions = {}): Prom
 
   // Attempt 1 — a content failure here is a failed attempt, not a
   // transport failure: it goes into the repair retry below.
+  onProgress?.('single', attemptNo, 'single generation attempt — full file in one call');
   let gen = await tryGenerate(request, fetchImpl, timeoutMs);
   let check =
     'error' in gen
       ? { ok: false, errors: [gen.error] }
       : validateAppHtml(gen.html);
+  // Round 7: a single attempt that only fails on a re-declared name
+  // or a classic-script import is repaired in place, not thrown
+  // away — the model wrote a working file with one fixable defect.
+  if (!('error' in gen) && !check.ok) {
+    const repaired = repairAppHtml(gen.html);
+    if (repaired.repaired.length > 0) {
+      gen = { html: repaired.html, tier: gen.tier, model: gen.model };
+      check = validateAppHtml(gen.html);
+    }
+  }
   // Round 5: a game request must ALSO pass game validation on the
   // single-attempt path. The live Aether Drift run returned a
   // valid-HTML toy (no NVKGame, no audio, no end state, const bugs)
@@ -860,7 +997,7 @@ export async function buildApp(prompt: string, opts: BuildAppOptions = {}): Prom
     (!('error' in gen) && check.errors.some((e) => e.includes('truncated')));
   let usedSplit = false;
   if (!check.ok && wasTruncated) {
-    const split = await trySplitGenerate(request, fetchImpl, timeoutMs);
+    const split = await trySplitGenerate(request, fetchImpl, timeoutMs, undefined, onProgress);
     if (split.ok) {
       gen = { html: split.html, tier: split.tier, model: split.model };
       check = validateAppHtml(gen.html);
@@ -899,17 +1036,25 @@ export async function buildApp(prompt: string, opts: BuildAppOptions = {}): Prom
     if ('error' in gen2) {
       throw new Error(
         `APP_GENERATION_FAILED: the cloud model could not produce a valid app for "${titleFromPrompt(request, request)}" ` +
-          `after 2 attempts — ${gen2.error}. Try a simpler request, or ask for a todo tracker, a calculator, a pomodoro timer, or a 3D particle field (offline templates).`,
+          `in this pipeline pass — ${gen2.error}. Try a simpler request, or ask for a todo tracker, a calculator, a pomodoro timer, or a 3D particle field (offline templates).`,
       );
     }
     gen = gen2;
     check = validateAppHtml(gen.html);
+    // Round 7: same targeted repairs on the repair retry's output.
+    if (!check.ok) {
+      const repaired = repairAppHtml(gen.html);
+      if (repaired.repaired.length > 0) {
+        gen = { html: repaired.html, tier: gen.tier, model: gen.model };
+        check = validateAppHtml(gen.html);
+      }
+    }
     gameCheck = gameCheckFor(gen.html);
   }
   if (!check.ok || !gameCheck.ok) {
     throw new Error(
       `APP_GENERATION_FAILED: the cloud model could not produce a valid app for "${titleFromPrompt(request, request)}" ` +
-        `after 2 attempts — ${[...check.errors, ...gameCheck.errors].join('; ')}. Try a simpler request, or ask for a todo tracker, a calculator, a pomodoro timer, or a 3D particle field (offline templates).`,
+        `in this pipeline pass — ${[...check.errors, ...gameCheck.errors].join('; ')}. Try a simpler request, or ask for a todo tracker, a calculator, a pomodoro timer, or a 3D particle field (offline templates).`,
     );
   }
   // Narrowing guard for the type checker: reaching here means the
@@ -929,4 +1074,51 @@ export async function buildApp(prompt: string, opts: BuildAppOptions = {}): Prom
     tier: gen.tier,
     model: gen.model,
   };
+}
+
+/**
+ * Build an app for the prompt. Round 5 (Dec 8, 2026 — NvK):
+ * GENERATION, not templates. When cloud generation is on, every
+ * request goes through the gateway — a template never satisfies a
+ * prompt the model is supposed to prove it can build (chess, Aether
+ * Drift, the 50-prompt suite). Templates are the OFFLINE fallback
+ * only (cloud off). Games split first (two bounded calls with
+ * game-aware prompts); everything else tries a single call, then the
+ * split path on truncation, then one repair retry. Throws an honest
+ * error on failure — never a placeholder, never a fake success.
+ *
+ * Round 7 (Dec 8, 2026, live failure #2): the gateway is flaky —
+ * chess failed outright twice, Aether Drift failed once then passed
+ * on retry, roughly a coin flip per pipeline pass. One pass is not
+ * enough. buildApp now retries the WHOLE pipeline up to 3 times
+ * with backoff (1.5s, 3s) and reports real progress through
+ * onProgress, so the user sees "attempt 2 of 3 — split part 1"
+ * instead of a silent stall followed by APP_GENERATION_FAILED.
+ * The offline-template path is not retried (it either matches or
+ * it does not — retrying changes nothing).
+ */
+export async function buildApp(prompt: string, opts: BuildAppOptions = {}): Promise<BuiltApp> {
+  const request = (prompt || '').trim();
+  if (!request) throw new Error('APP_BUILD_EMPTY: no request was given — say what app to build.');
+  const cloudOn = opts.cloudEnabled ?? readCloudEnabled();
+  if (!cloudOn) return attemptBuild(request, opts, 1);
+  const maxAttempts = opts.maxAttempts ?? 3;
+  let lastError: Error | null = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      opts.onProgress?.('generate', attempt, attempt === 1 ? `building "${titleFromPrompt(request, request)}" — attempt 1 of ${maxAttempts}` : `retrying — attempt ${attempt} of ${maxAttempts}`);
+      return await attemptBuild(request, opts, attempt);
+    } catch (e) {
+      lastError = e as Error;
+      if (attempt < maxAttempts) {
+        const backoffMs = 1500 * attempt;
+        opts.onProgress?.('retry', attempt, `attempt ${attempt} failed — ${lastError.message.slice(0, 120)} — retrying in ${backoffMs / 1000}s`);
+        await sleep(backoffMs);
+      }
+    }
+  }
+  throw new Error(
+    `APP_GENERATION_FAILED: the cloud model could not produce a valid app for "${titleFromPrompt(request, request)}" ` +
+      `after ${maxAttempts} pipeline attempts — ${lastError?.message ?? 'unknown error'}. Try a simpler request, or ask for a todo tracker, a calculator, a pomodoro timer, or a 3D particle field (offline templates).`,
+  );
 }

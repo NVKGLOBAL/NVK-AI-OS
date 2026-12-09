@@ -18,14 +18,103 @@
 // to the preview/blob copy. Content that fails validateAppHtml is
 // refused with its real errors instead of a black iframe: an invalid
 // app is a rebuild signal, not a preview.
+//
+// Round 7 (Dec 8, 2026, live failure #3 — 3D viz mounts blank):
+// the reporter was injected before </body>, so the app's scripts ran
+// FIRST; a synchronous top-level error fired before the reporter's
+// error listener was even registered, the error was missed, `load`
+// still fired, and the panel claimed "App started ✓" for a blank
+// iframe. Two fixes:
+//   1. The reporter is injected at the TOP of <head> — before any
+//      app script — so its error/unhandledrejection listeners are
+//      registered before the app's code runs. A top-level error can
+//      no longer slip past.
+//   2. "Started" now means pixels actually rendered. On `load` the
+//      reporter runs assessRendered (same pure function the Node
+//      tests pin): visible text, or a 2D canvas with more than one
+//      distinct sampled color. A canvas that never drew, and a body
+//      with no text, reports rendered: false — and the panel shows
+//      "loaded but rendered nothing" instead of a false ✓. A WebGL
+//      canvas cannot be read back from the parent, so it reports
+//      rendered: null (unverifiable) and the panel says so instead
+//      of claiming pixels it cannot see.
 import { validateAppHtml } from './appBuilder';
 
 export const APP_MOUNTED_MESSAGE = 'nvk-app-mounted';
 export const APP_ERROR_MESSAGE = 'nvk-app-error';
 
+export interface RenderAssessment {
+  /** true: pixels/text verified. false: loaded but rendered nothing.
+   * null: a WebGL canvas is present — pixels cannot be read back,
+   * so rendering is unverifiable from the preview. */
+  rendered: boolean | null;
+  detail: string;
+}
+
+/**
+ * Pure rendered-content check. Injected into the preview reporter
+ * (via .toString()) so the SAME rule runs in the iframe and in Node
+ * tests — no parallel implementations to drift. Self-contained:
+ * no external references, no template literals (the reporter embeds
+ * it in a template string, so a ${} inside would interpolate).
+ */
+export function assessRendered(doc: any): RenderAssessment {
+  try {
+    const body = doc && doc.body;
+    if (!body) return { rendered: false, detail: 'no document body' };
+    const text = String(body.innerText || '').trim();
+    if (text.length > 0) return { rendered: true, detail: 'visible text (' + text.length + ' chars)' };
+    const canvases = body.querySelectorAll ? body.querySelectorAll('canvas') : [];
+    let sawWebgl = false;
+    for (let i = 0; i < canvases.length; i++) {
+      const c = canvases[i];
+      try {
+        const ctx2d = c.getContext && c.getContext('2d');
+        if (ctx2d) {
+          const w = c.width || 0;
+          const h = c.height || 0;
+          if (w === 0 || h === 0) continue;
+          const img = ctx2d.getImageData(0, 0, w, h);
+          const d = img.data;
+          // Sample up to ~4096 pixels; count distinct colors. A
+          // cleared canvas is one color (transparent); a solid fill
+          // is one color; a drawn scene has many.
+          const step = Math.max(1, Math.floor(d.length / 4 / 4096));
+          const seen: Record<string, boolean> = {};
+          let distinct = 0;
+          for (let p = 0; p < d.length; p += 4 * step) {
+            const key = d[p] + ',' + d[p + 1] + ',' + d[p + 2] + ',' + d[p + 3];
+            if (!seen[key]) {
+              seen[key] = true;
+              distinct++;
+              if (distinct > 8) break;
+            }
+          }
+          if (distinct > 1) return { rendered: true, detail: 'canvas ' + i + ' painted (' + distinct + '+ colors)' };
+          continue;
+        }
+        // No 2D context — a WebGL canvas returns null for '2d' but a
+        // context for 'webgl'. Its pixels cannot be read back
+        // (preserveDrawingBuffer is off), so it is unverifiable.
+        const gl = (c.getContext && (c.getContext('webgl') || c.getContext('webgl2'))) || null;
+        if (gl) sawWebgl = true;
+      } catch (e) {
+        /* canvas tainted or unreadable — try the next one */
+      }
+    }
+    if (sawWebgl) return { rendered: null, detail: 'WebGL canvas present — pixels not verifiable from the preview' };
+    if (canvases.length > 0) return { rendered: false, detail: 'canvas present but nothing drawn (blank or solid fill)' };
+    return { rendered: false, detail: 'no visible text and no canvas content' };
+  } catch (e) {
+    return { rendered: false, detail: 'render check failed: ' + String((e as Error)?.message || e) };
+  }
+}
+
 export const MOUNT_REPORTER_SCRIPT = `<script>
-window.addEventListener('load', function () { try { parent.postMessage({ type: '${APP_MOUNTED_MESSAGE}', hasChess: !!window.NVKChess, hasGame: !!window.NVKGame }, '*'); } catch (e) {} });
-window.addEventListener('error', function (ev) { try { parent.postMessage({ type: '${APP_ERROR_MESSAGE}', message: String(ev.message || ev.error || 'unknown error') }, '*'); } catch (e) {} });
+${assessRendered.toString()}
+window.addEventListener('error', function (ev) { try { parent.postMessage({ type: '${APP_ERROR_MESSAGE}', message: String(ev.message || (ev.error && ev.error.message) || 'unknown error') }, '*'); } catch (e) {} });
+window.addEventListener('unhandledrejection', function (ev) { try { parent.postMessage({ type: '${APP_ERROR_MESSAGE}', message: 'unhandled rejection: ' + String((ev.reason && ev.reason.message) || ev.reason || 'unknown') }, '*'); } catch (e) {} });
+window.addEventListener('load', function () { try { var a = assessRendered(document); parent.postMessage({ type: '${APP_MOUNTED_MESSAGE}', hasChess: !!window.NVKChess, hasGame: !!window.NVKGame, rendered: a.rendered, renderDetail: a.detail }, '*'); } catch (e) {} });
 </script>`;
 
 export interface PreparedPreview {
@@ -64,7 +153,13 @@ export function preparePreviewHtml(content: string): PreparedPreview {
     else if (/<html[^>]*>/i.test(html)) html = html.replace(/<html[^>]*>/i, (m) => `${m}\n${baseTag}`);
     else html = `${baseTag}\n${html}`;
   }
-  if (/<\/body>/i.test(html)) html = html.replace(/<\/body>/i, `${MOUNT_REPORTER_SCRIPT}\n</body>`);
-  else html = `${html}\n${MOUNT_REPORTER_SCRIPT}`;
+  // Round 7: the reporter goes at the TOP of <head> — before any app
+  // script — so its error listeners are registered before the app's
+  // code runs. The old </body> injection let a synchronous top-level
+  // error fire before the listener existed, and `load` then claimed
+  // a dead app had "started".
+  if (/<head[^>]*>/i.test(html)) html = html.replace(/<head[^>]*>/i, (m) => `${m}\n${MOUNT_REPORTER_SCRIPT}`);
+  else if (/<html[^>]*>/i.test(html)) html = html.replace(/<html[^>]*>/i, (m) => `${m}\n${MOUNT_REPORTER_SCRIPT}`);
+  else html = `${MOUNT_REPORTER_SCRIPT}\n${html}`;
   return { html, errors: [] };
 }

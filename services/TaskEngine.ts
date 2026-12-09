@@ -101,6 +101,16 @@ export interface TaskStorageHealth {
 export class TaskEngine {
   private tasks: Map<string, NVKTask> = new Map();
   private storageHealth: TaskStorageHealth = { localStorageOk: true, indexedDbOk: true, lastError: '' };
+  // Round 7 (Dec 8, 2026, live failure #5): the IndexedDB merge is
+  // async, and System Monitor initialized its list to [] — right after
+  // a reload it flashed "No tasks executed in this session" before the
+  // persisted list hydrated, a false empty state. The constructor
+  // already reads the localStorage boot cache synchronously, so the
+  // list is never empty when tasks exist; this flag tells the UI
+  // whether the durable merge has finished, so it can show "Loading
+  // tasks…" instead of a false empty state while waiting.
+  private hydrated = false;
+  private hydratePromise: Promise<number> | null = null;
 
   constructor() {
     for (const t of readStoredTasks()) this.tasks.set(t.id, t);
@@ -171,7 +181,7 @@ export class TaskEngine {
    */
   async hydrateFromIndexedDb(): Promise<number> {
     const db = getTaskDb();
-    if (!db) return 0;
+    if (!db) { this.hydrated = true; return 0; }
     try {
       const stored = await db.tasks.toArray();
       let changed = 0;
@@ -189,7 +199,25 @@ export class TaskEngine {
       this.storageHealth.lastError = String((e as Error)?.message || e);
       console.warn('[TaskEngine] IndexedDB task hydration failed:', e);
       return 0;
+    } finally {
+      this.hydrated = true;
     }
+  }
+
+  /** True once the IndexedDB merge has finished (or there is no
+   * IndexedDB to merge from). False only during the boot window. */
+  isHydrated(): boolean {
+    return this.hydrated;
+  }
+
+  /** Boot entry point: starts the merge once and returns the shared
+   * promise, so callers can await the same merge instead of racing
+   * it. */
+  startHydration(): Promise<number> {
+    if (!this.hydratePromise) {
+      this.hydratePromise = this.hydrateFromIndexedDb().catch(() => 0);
+    }
+    return this.hydratePromise;
   }
 
   /** Test seam: clear the persisted tasks (does not touch live state). */
@@ -300,4 +328,4 @@ export const taskEngine = new TaskEngine();
 // engine reads the localStorage cache synchronously (tasks visible
 // immediately), then merges the durable copy. System Monitor polls
 // every 1s, so hydrated tasks appear within a second of load.
-taskEngine.hydrateFromIndexedDb().catch(() => {});
+taskEngine.startHydration();

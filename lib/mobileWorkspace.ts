@@ -38,15 +38,25 @@ export function resolveWorkspaceMode(
 /**
  * Effective mode at render time. The persisted `workspaceMode` state
  * stays the desktop value; on a phone every mode except the explicit
- * '2d' renders immersive. '2d' is reachable at runtime only — the
- * WebGL crash cascade (ThreeErrorBoundary onError / the fallback
+ * '2d' renders immersive — UNLESS the user explicitly chose a mode
+ * this session (`userChoseMode`). Round 7 (Dec 8, 2026, live
+ * failure #4): the old rule forced immersive on ANY viewport under
+ * 768px at render time, so tapping "3D Split" on a phone (or in the
+ * cloud test's 500px viewport) did nothing — the menu kept
+ * highlighting "3D Universe" and the Split tab bar was unreachable.
+ * NvK is iPhone-only, so Split (App Preview / File System / Document
+ * / Workflow) was unreachable for him. The first-load rule
+ * (resolveWorkspaceMode above) still opens a phone on immersive;
+ * but once the user explicitly picks a mode, the pick wins — the
+ * phone is his device, not a kiosk. '2d' is reachable at runtime only
+ * — the WebGL crash cascade (ThreeErrorBoundary onError / the fallback
  * button) sets it — so a dead GPU can still reach the desk. A phone
  * that saved '2d' from a crash still opens immersive on the NEXT load
  * (resolveWorkspaceMode above), because the crash may have been
  * transient.
  */
-export function effectiveWorkspaceMode(isMobile: boolean, mode: WorkspaceMode): WorkspaceMode {
-  if (isMobile && mode !== '2d') return 'immersive';
+export function effectiveWorkspaceMode(isMobile: boolean, mode: WorkspaceMode, userChoseMode = false): WorkspaceMode {
+  if (isMobile && mode !== '2d' && !userChoseMode) return 'immersive';
   return mode;
 }
 
@@ -55,6 +65,83 @@ export const MOBILE_HINT_DISMISSED_KEY = 'nvk_tutorial_completed';
 
 /** Mobile hint text (single pill, above the composer). */
 export const MOBILE_HINT_TEXT = 'Tap the orb to talk — ask anything, no download needed';
+
+/**
+ * Console history persistence (round 7, Dec 8, 2026, live failure
+ * #5): tasks, files, and the last document all survived a reload —
+ * the console did not, it reset to "Nothing yet — ask NVK something"
+ * in every view. Same pattern as the task boot cache: localStorage,
+ * last 50 entries, safe JSON (a corrupt or oversized value falls back
+ * to the seed greeting, never a crash). Buttons carry only
+ * label/action strings; shard specs are plain data, so both survive
+ * JSON. The seed greeting is NOT stored — an empty store means a
+ * fresh console, and the component seeds it.
+ */
+export const CONSOLE_HISTORY_KEY = 'nvk_console_history';
+export const CONSOLE_EVENTS_KEY = 'nvk_console_live_events';
+export const MAX_PERSISTED_CONSOLE_ENTRIES = 50;
+
+export interface PersistedConsoleEntry {
+  role: 'user' | 'nvk';
+  text: string;
+  actionSummary?: string;
+  buttons?: { label: string; action: string }[];
+  shard?: unknown;
+}
+
+export function loadConsoleHistory(): PersistedConsoleEntry[] {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(CONSOLE_HISTORY_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (e): e is PersistedConsoleEntry =>
+        typeof e === 'object' && e !== null &&
+        (e as PersistedConsoleEntry).role !== undefined &&
+        typeof (e as PersistedConsoleEntry).text === 'string',
+    ).slice(-MAX_PERSISTED_CONSOLE_ENTRIES);
+  } catch {
+    return [];
+  }
+}
+
+export function saveConsoleHistory(entries: PersistedConsoleEntry[]): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(CONSOLE_HISTORY_KEY, JSON.stringify(entries.slice(-MAX_PERSISTED_CONSOLE_ENTRIES)));
+  } catch {
+    /* Storage full or unavailable — the console still works in memory. */
+  }
+}
+
+export function loadConsoleLiveEvents(): Array<{ time: string; text: string }> {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(CONSOLE_EVENTS_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (e): e is { time: string; text: string } =>
+        typeof e === 'object' && e !== null &&
+        typeof (e as { time: string; text: string }).time === 'string' &&
+        typeof (e as { time: string; text: string }).text === 'string',
+    ).slice(-MAX_PERSISTED_CONSOLE_ENTRIES);
+  } catch {
+    return [];
+  }
+}
+
+export function saveConsoleLiveEvents(events: Array<{ time: string; text: string }>): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(CONSOLE_EVENTS_KEY, JSON.stringify(events.slice(-MAX_PERSISTED_CONSOLE_ENTRIES)));
+  } catch {
+    /* Storage full or unavailable — the feed still works in memory. */
+  }
+}
 
 /**
  * One-line live-feed overlay (mobile, above the composer). The

@@ -79,6 +79,12 @@ export function AppPreviewPanel() {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [mountStatus, setMountStatus] = useState<'waiting' | 'started' | 'error' | 'timeout'>('waiting');
   const [mountError, setMountError] = useState<string>('');
+  // Round 7 (live failure #3): "Open in new tab" did nothing when
+  // the popup was blocked — no signal at all. And a WebGL app's
+  // pixels cannot be verified from the preview, so "started" for one
+  // carries a qualifier instead of a false pixel claim.
+  const [mountNote, setMountNote] = useState<string>('');
+  const [openTabNote, setOpenTabNote] = useState<string>('');
 
   const refresh = useCallback(() => {
     setApps(loadApps());
@@ -135,12 +141,30 @@ export function AppPreviewPanel() {
     if (!selected) return;
     setMountStatus('waiting');
     setMountError('');
+    setMountNote('');
     const timer = window.setTimeout(() => {
       setMountStatus((s) => (s === 'waiting' ? 'timeout' : s));
     }, 5000);
     const onMessage = (ev: MessageEvent) => {
       if (ev.source !== iframeRef.current?.contentWindow) return;
-      if (ev.data?.type === APP_MOUNTED_MESSAGE) setMountStatus('started');
+      if (ev.data?.type === APP_MOUNTED_MESSAGE) {
+        // Round 7 (live failure #3): "started" means pixels actually
+        // rendered. rendered === false is a mount FAILURE — the file
+        // saved and loaded, but nothing drew — not a ✓. rendered ===
+        // null is a WebGL canvas: pixels cannot be read back, so the
+        // panel says so instead of claiming pixels it cannot see.
+        if (ev.data.rendered === false) {
+          setMountStatus('error');
+          setMountError(
+            `App loaded but rendered nothing${ev.data.renderDetail ? ` (${ev.data.renderDetail})` : ''} — the file saved, but nothing drew. Ask NVK to rebuild it.`,
+          );
+        } else {
+          setMountStatus('started');
+          if (ev.data.rendered === null) {
+            setMountNote(ev.data.renderDetail ? String(ev.data.renderDetail) : 'WebGL canvas — pixels not verifiable from the preview');
+          }
+        }
+      }
       if (ev.data?.type === APP_ERROR_MESSAGE) {
         setMountStatus('error');
         setMountError(String(ev.data?.message || 'unknown error'));
@@ -157,7 +181,11 @@ export function AppPreviewPanel() {
     if (!prepared.html) return;
     const blob = new Blob([prepared.html], { type: 'text/html' });
     const url = URL.createObjectURL(blob);
-    window.open(url, '_blank', 'noopener');
+    const w = window.open(url, '_blank', 'noopener');
+    // Round 7 (live failure #3): a blocked popup returned null and
+    // nothing happened, no signal. Say so — the fix is the browser's
+    // popup permission, or Download .html.
+    setOpenTabNote(w ? '' : 'Popup blocked — allow popups for this site, or use Download .html instead.');
   };
 
   const download = () => {
@@ -261,7 +289,9 @@ export function AppPreviewPanel() {
                 }`}
               >
                 {mountStatus === 'started'
-                  ? 'App started ✓'
+                  ? mountNote
+                    ? `App started ✓ (${mountNote})`
+                    : 'App started ✓ — content rendered'
                   : mountStatus === 'error'
                     ? `App failed to start: ${mountError}`
                     : mountStatus === 'timeout'
@@ -274,7 +304,7 @@ export function AppPreviewPanel() {
                 title={selected.title}
                 sandbox="allow-scripts"
                 srcDoc={prepared.html}
-                className="mt-3 w-full bg-white rounded-lg border border-zinc-700"
+                className="mt-3 w-full bg-slate-950 rounded-lg border border-zinc-700"
                 style={{ height: 520 }}
               />
             </>
@@ -293,6 +323,7 @@ export function AppPreviewPanel() {
               Download .html
             </button>
           </div>
+          {openTabNote && <p className="mt-2 text-sm text-amber-400">{openTabNote}</p>}
 
           <div className="mt-4 rounded-lg border border-zinc-700 bg-zinc-900 p-3">
             <p className="font-semibold">Deploy to GitHub Pages</p>

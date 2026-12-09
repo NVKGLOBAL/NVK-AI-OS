@@ -27,7 +27,7 @@ import { resolveTerminalOrbState } from '../../lib/orbStateMapping';
 import { answerCatalogQuestion } from '../../lib/catalogLookup';
 import { NVK_PRODUCT_FACTS } from '../../lib/nvkProductFacts';
 import { liveEventText, runtimeEventText } from '../../services/liveFeedFormat';
-import { latestLiveEventLine, shouldAutofocusInput, clampConsolePosition, HEADER_CLEARANCE_PX } from '../../lib/mobileWorkspace';
+import { latestLiveEventLine, shouldAutofocusInput, clampConsolePosition, HEADER_CLEARANCE_PX, loadConsoleHistory, saveConsoleHistory, loadConsoleLiveEvents, saveConsoleLiveEvents } from '../../lib/mobileWorkspace';
 import { tryAnswerMath, isSearchQuestion, answerSearchQuestion, needsNoModelReply, NO_MODEL_REPLY, GATEWAY_OFFLINE_REPLY, stripEvidenceFromBrainText, BRAIN_NO_CLAIMS_INSTRUCTION } from '../../services/osNoModelAnswers';
 import { intentEngine } from '../../src/nvk/intent/IntentEngine';
 
@@ -141,14 +141,29 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
     posY: HEADER_CLEARANCE_PX
   });
 
-  const [history, setHistory] = useState<Array<{ role: 'user' | 'nvk'; text: string; actionSummary?: string; buttons?: {label: string, action: string}[]; shard?: ShardSpec }>>([
-    {
-      role: 'nvk',
-      text: "I'm NVK.\nTell me what you want to accomplish.\n\nTry: \"Build something for me...\""
-    }
-  ]);
+  // Round 7 (Dec 8, 2026, live failure #5): console history is
+  // React state only — after a plain reload it reset to the seed
+  // greeting ("Nothing yet — ask NVK something") while tasks, files,
+  // and the last document all persisted. Hydrate from the same
+  // localStorage boot-cache pattern the task engine uses; an empty
+  // store means a fresh console and seeds the greeting.
+  const [history, setHistory] = useState<Array<{ role: 'user' | 'nvk'; text: string; actionSummary?: string; buttons?: {label: string, action: string}[]; shard?: ShardSpec }>>(() => {
+    const saved = loadConsoleHistory();
+    if (saved.length > 0) return saved as Array<{ role: 'user' | 'nvk'; text: string; actionSummary?: string; buttons?: {label: string, action: string}[]; shard?: ShardSpec }>;
+    return [
+      {
+        role: 'nvk',
+        text: "I'm NVK.\nTell me what you want to accomplish.\n\nTry: \"Build something for me...\""
+      }
+    ];
+  });
   const [isListening, setIsListening] = useState(false);
-  const [liveEvents, setLiveEvents] = useState<{time: string, text: string}[]>([]);
+  const [liveEvents, setLiveEvents] = useState<{time: string, text: string}[]>(() => loadConsoleLiveEvents());
+
+  // Persist both streams on change (last 50, safe JSON) so a reload
+  // restores the console exactly where the user left it.
+  useEffect(() => { saveConsoleHistory(history); }, [history]);
+  useEffect(() => { saveConsoleLiveEvents(liveEvents); }, [liveEvents]);
   const [pendingConfirmation, setPendingConfirmation] = useState<PendingConfirmation | null>(null);
   // Shard synthesis (defect 8): real entry point for the shard engine.
   const [shardVariant, setShardVariant] = useState<ShardVariant>('text-block');

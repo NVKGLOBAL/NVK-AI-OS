@@ -110,7 +110,7 @@ check('Jarvis applies the guard quality (DPR + tier)', jarvis.includes('ORB_QUAL
 check('Jarvis star field is halved from the legacy 3000', jarvis.includes('count={localPerformanceTier === \'low\' ? 150 : 1500}'));
 const codex = readFileSync('components/CodexOrbSystem.tsx', 'utf8');
 check('Codex background particles are halved (1200 -> 600)', codex.includes('IS_MOBILE ? 400 : 600'));
-check('Codex bloom strength is cut (0.9 -> 0.7)', codex.includes('bloomPass.strength = 0.7'));
+check('Codex bloom strength is cut (0.9 -> 0.4, round 7: 0.7 still bloomed the whole core white)', codex.includes('bloomPass.strength = 0.4'));
 const agentCore = readFileSync('components/three/AgentCore.tsx', 'utf8');
 check('AgentCore particles are cut (1000 -> 600)', agentCore.includes("performanceTier === 'low' ? 300 : 600"));
 // Round 5: the guard quality must actually reach the core. Before

@@ -45,6 +45,7 @@ export function liveEventText(e: NVKEvent): string {
     case 'WEB_REQUEST_STARTED': return `Web request: ${e.url}`;
     case 'FILE_CREATED': return `File created: ${e.path}`;
     case 'TASK_VERIFIED': return `Verified: ${e.taskId}`;
+    case 'APP_BUILD_PROGRESS': return `Building: ${e.detail}`;
     default: return e.type;
   }
 }

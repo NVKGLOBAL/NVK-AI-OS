@@ -13,6 +13,7 @@ import { gsap } from 'gsap';
 import { CyberSynth, playHaptic } from '../lib/soundEffects';
 import { resolveAxiomPanelId, AXIOM_TAP_TOLERANCE_UNITS } from '../lib/axiomPanelMapping';
 import { NvkAvatarFace, avatarModeForOrbState } from './visuals/NvkAvatarFace';
+import { CssOrbGlow } from './visuals/CssOrbGlow';
 import type { PanelDefinition, NodeInfo, SubAgent, ThoughtGlyph, ClusterNode, NavigationInput, NVKOrbState } from '../types';
 import { OrbMode, ParticleBackgroundMode, PanelLayout } from '../types';
 import { nvkEventBus } from '../src/nvk/events/NVKEventBus';
@@ -179,7 +180,7 @@ const fragmentShader = `
     float coreGlow = dotProduct * 0.65;
     
     // Merge glowing elements together
-    float glowFactor = (rimIntensity * 3.0 + pulseAxiom + coreGlow + uActivity * 1.4 + torusCore * uTorusFactor + flowLine * uFlowFactor + gridPattern * uGridFactor + scanlineIntensity + uHover * 2.0);
+    float glowFactor = (rimIntensity * 1.8 + pulseAxiom + coreGlow + uActivity * 1.4 + torusCore * uTorusFactor + flowLine * uFlowFactor + gridPattern * uGridFactor + scanlineIntensity + uHover * 2.0);
     
     // Tactile entropy flicker
     float flicker = 1.0 - (sin(uTime * (18.0 + uEntropy * 36.0)) * 0.5 + 0.5) * uEntropy * 0.15;
@@ -192,7 +193,7 @@ const fragmentShader = `
     
     // Shift color based on specific field features
     vec3 baseMelt = mix(baseColor, quantumCyan, torusCore * 0.75 + flowLine * 0.3);
-    vec3 streamMelt = mix(baseMelt, ultravioletField, flowLine * 0.45);
+    vec3 streamMelt = mix(baseMelt, ultravioletField, flowLine * 0.2);
     vec3 entropyShift = mix(streamMelt, vec3(1.0, 0.35, 0.15), uEntropy * 0.65);
     vec3 hoverShift = mix(entropyShift, hoverCyan, uHover * 0.85);
     
@@ -201,7 +202,11 @@ const fragmentShader = `
     // lighting hit 3-4x at the rim and blew out to white-cyan through
     // the bloom pass. Capped, the rim stays bright GREEN instead of
     // washing pale, and the centre keeps its green hue.
-    lighting = min(lighting, vec3(1.6));
+    // Round 7 (Dec 8, 2026, live failure #1 — third straight live
+    // fail): 1.6 still clipped to white through the bloom pass. 1.1
+    // keeps every channel inside the range OutputPass + ACES can map
+    // back to saturated green.
+    lighting = min(lighting, vec3(1.1));
     
     // Alpha transparency channel: high transparency on centers, high opacity on rim glow and torus tracks
     float alphaVal = clamp(
@@ -1122,8 +1127,14 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
         // bloom now; the core keeps its saturated green.
         // #33 (Dec 8, 2026): strength 0.9 -> 0.7, radius 0.4 -> 0.35 —
         // the fullscreen bloom pass is the biggest single FPS cost.
-        bloomPass.threshold = 0.5;
-        bloomPass.strength = 0.7;
+        // Round 7 (Dec 8, 2026, live failure #1 — third straight live
+        // fail): threshold 0.5 still bloomed the whole bright core
+        // (the core's capped 1.1 output sits above 0.5 everywhere),
+        // so the orb read as a blown-out white sphere. 0.9 blooms
+        // only the brightest rim/stream peaks; strength 0.4 keeps the
+        // halo a glow, not a washout.
+        bloomPass.threshold = 0.9;
+        bloomPass.strength = 0.4;
         bloomPass.radius = 0.35;
         bloomPassRef.current = bloomPass;
         composer = new EffectComposer(renderer);
@@ -2894,8 +2905,16 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
         if (panelNode) {
           const panelElement = document.createElement('div');
           panelElement.className = 'border rounded-lg shadow-2xl flex flex-col overflow-hidden transition-[color,background-color,border-color,text-decoration-color,fill,stroke,opacity,box-shadow,transform,translate,scale,rotate,filter,backdrop-filter] duration-200';
-          panelElement.style.width = '850px';
-          panelElement.style.height = '750px';
+          // Round 7 (Dec 8, 2026, live failure #4): fixed 850px sheets
+          // are wider than a 640px phone viewport — toolbars cut off
+          // at the right edge. Cap the sheet to the viewport at
+          // creation; the resize handle and the maximize button use
+          // the same cap. NvK is iPhone-only: narrow is the primary
+          // layout, not an edge case.
+          const panelSheetWidth = () => Math.max(300, Math.min(850, window.innerWidth - 16));
+          const panelSheetHeight = () => Math.max(200, Math.min(750, window.innerHeight - 120));
+          panelElement.style.width = `${panelSheetWidth()}px`;
+          panelElement.style.height = `${panelSheetHeight()}px`;
           panelElement.style.pointerEvents = 'auto';
 
           const applyTransparency = (opacityVal: number) => {
@@ -2947,7 +2966,7 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
           maximizeButton.onclick = (e) => {
             e.stopPropagation();
             contentElement.style.display = 'flex';
-            panelElement.style.height = '750px';
+            panelElement.style.height = `${panelSheetHeight()}px`;
           };
 
           const tacticalButton = document.createElement('button');
@@ -3148,8 +3167,8 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
           const onMouseMove = (e: MouseEvent) => {
             const dx = e.clientX - startX; 
             const dy = e.clientY - startY;
-            panelElement.style.width = `${Math.max(300, startWidth + dx)}px`;
-            panelElement.style.height = `${Math.max(200, startHeight + dy)}px`;
+            panelElement.style.width = `${Math.min(panelSheetWidth(), Math.max(300, startWidth + dx))}px`;
+            panelElement.style.height = `${Math.min(panelSheetHeight(), Math.max(200, startHeight + dy))}px`;
             if (isAutoScaleActive) {
                updateAutoScale();
             }
@@ -3668,6 +3687,12 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
 
   return (
     <>
+      {/* Round 7 (Dec 8, 2026, live failure #1): deterministic 2D
+          glow underlay behind the WebGL canvas — pure CSS, no WebGL.
+          Same role as in Split: it deepens the green through the
+          orb's translucent edges, and it IS the orb when the canvas
+          is black or transparent. */}
+      <CssOrbGlow />
       <div ref={mountRef} id="codex-orb-canvas-container" className="absolute inset-0 z-10 pointer-events-auto touch-none" />
 
       {/* NVK avatar face (Dec 8, 2026): the avatar IS the face of the
@@ -3682,7 +3707,7 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
           panel is open the face hides; it returns when the last panel
           closes. The face is the orb's identity, not a cover. */}
       {openNodeIds.length === 0 && (
-        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20 pointer-events-none">
+        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20 pointer-events-none max-md:scale-[0.62]">
           <NvkAvatarFace mode={avatarModeForOrbState(nvkOrbState)} />
         </div>
       )}
@@ -3695,8 +3720,14 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
       {blackFallback && (
         <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-slate-950/85 text-center p-8 pointer-events-none">
           {/* The face stays even when 3D is down — the avatar is NVK,
-              the shader orb is only its body. */}
-          <NvkAvatarFace mode={avatarModeForOrbState(nvkOrbState)} />
+              the shader orb is only its body. Round 7 (Dec 8, 2026,
+              live failure #1): the fallback used to show only the
+              face + text — no orb. The deterministic CSS glow is the
+              orb when WebGL is dead. */}
+          <div className="relative w-[min(38vmin,220px)] h-[min(38vmin,220px)] flex items-center justify-center">
+            <CssOrbGlow />
+            <NvkAvatarFace mode={avatarModeForOrbState(nvkOrbState)} />
+          </div>
           <p className="text-slate-400 font-mono text-[11px] mt-6 leading-relaxed max-w-xs">
             3D preview unavailable on this device — showing the NVK orb.
           </p>

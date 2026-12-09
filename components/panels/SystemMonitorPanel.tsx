@@ -32,7 +32,14 @@ export const SystemMonitorPanel: React.FC = () => {
   // network vs cache), not the bare "(Error)" the live test saw.
   const loading = !isModelLoaded && isLoading;
   const loadFailed = !isModelLoaded && !isLoading && loadStatus === 'Error';
-  const [tasks, setTasks] = useState<NVKTask[]>([]);
+  // Round 7 (Dec 8, 2026, live failure #5): the list used to init to
+  // [] and only fill on the 1s poll — right after a reload the panel
+  // flashed "No tasks executed in this session" before the persisted
+  // list hydrated, a false empty state. The engine constructor reads
+  // the localStorage boot cache synchronously, so init from it; the
+  // empty text only shows once the IndexedDB merge has finished.
+  const [tasks, setTasks] = useState<NVKTask[]>(() => [...taskEngine.getAllTasks()].sort((a, b) => b.startTime - a.startTime));
+  const [tasksHydrated, setTasksHydrated] = useState(() => taskEngine.isHydrated());
   // Dec 8, 2026 (Phase 2): these three rows used to be hardcoded
   // CONNECTED — on the static Pages deploy there is no backend at
   // all. They are now real runtime probes (services/systemHealth):
@@ -70,6 +77,7 @@ export const SystemMonitorPanel: React.FC = () => {
     // Poll tasks for now as a simple monitor refresh
     const interval = setInterval(() => {
       setTasks([...taskEngine.getAllTasks()].sort((a, b) => b.startTime - a.startTime));
+      setTasksHydrated(taskEngine.isHydrated());
       setPerfState(getOrbPerfState());
     }, 1000);
     return () => clearInterval(interval);
@@ -198,7 +206,7 @@ export const SystemMonitorPanel: React.FC = () => {
         <h3 className="text-sm font-bold text-cyan-500 uppercase tracking-widest border-b border-cyan-900/50 pb-2">Active Tasks</h3>
         <div className="space-y-3">
           {tasks.length === 0 ? (
-            <div className="text-xs text-slate-500 italic">No tasks executed in this session.</div>
+            <div className="text-xs text-slate-500 italic">{tasksHydrated ? 'No tasks executed in this session.' : 'Loading tasks…'}</div>
           ) : (
             tasks.map(task => (
               <div key={task.id} className="bg-slate-800/40 border border-cyan-900/40 rounded p-3 text-xs space-y-2">

@@ -143,7 +143,7 @@ console.log('BUILDER — GATEWAY PATH (mocked fetch)');
   } catch (e) {
     msg = String((e as Error)?.message || e);
   }
-  check('two bad outputs fail honestly', msg.includes('APP_GENERATION_FAILED') && msg.includes('after 2 attempts'), msg);
+  check('two bad outputs fail honestly', msg.includes('APP_GENERATION_FAILED') && msg.includes('after 3 pipeline attempts'), msg);
 }
 {
   const fetch500 = mockFetch([mockResponse(500, { error: 'down' })]);

@@ -1878,5 +1878,10 @@ export type NVKEvent =
   // measure it — never fabricated.
   | { type: 'GENERATION_STARTED', generationId: string, provider: string, model: string | null }
   | { type: 'GENERATION_PROGRESS', generationId: string, charsProduced: number, elapsedMs: number }
-  | { type: 'GENERATION_COMPLETED', generationId: string, provider: string, model: string | null, elapsedMs: number, charsProduced: number, tokensPerSecond: number | null, success: boolean };
+  | { type: 'GENERATION_COMPLETED', generationId: string, provider: string, model: string | null, elapsedMs: number, charsProduced: number, tokensPerSecond: number | null, success: boolean }
+  // App-build progress (round 7, Dec 8, 2026 — live failure #2):
+  // a game build takes 1–3 minutes through the gateway, and the
+  // user saw nothing until APP_GENERATION_FAILED. The builder
+  // publishes each stage/attempt here; the console feed renders it.
+  | { type: 'APP_BUILD_PROGRESS', stage: string, attempt: number, detail: string };
 

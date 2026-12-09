@@ -1056,7 +1056,16 @@ unifiedCapabilityRegistry.register(
     verificationMethod: 'app_validation',
     execute: async (input) => {
       const topic = input?.topic || input?.objective || 'Software Project';
-      const built = await buildApp(topic, { cloudEnabled: readCloudEnabled() });
+      // Round 7 (Dec 8, 2026, live failure #2): a game build takes
+      // 1–3 minutes through the gateway. Report real progress to the
+      // console feed so the user sees the build working, not a
+      // silent stall followed by APP_GENERATION_FAILED.
+      const built = await buildApp(topic, {
+        cloudEnabled: readCloudEnabled(),
+        onProgress: (_stage, attempt, detail) => {
+          eventBus.publish({ type: 'APP_BUILD_PROGRESS', stage: _stage, attempt, detail });
+        },
+      });
       const artifactId = `art-app-${Date.now()}`;
 
       artifactRegistry.createArtifact({

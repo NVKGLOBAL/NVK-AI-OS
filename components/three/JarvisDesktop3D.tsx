@@ -2,6 +2,7 @@ import React, { Suspense, useState, useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls, Stars, PerspectiveCamera, Environment, ContactShadows, Float, Html, Grid } from '@react-three/drei';
 import { AgentCore } from './AgentCore';
+import { CssOrbGlow } from '../visuals/CssOrbGlow';
 import * as THREE from 'three';
 import { AgentCoreState, GlyphInstance, GlyphToolDefinition } from '../../types';
 import { NVKSpaceBridge } from '../../integration/spaceBridge';
@@ -455,6 +456,12 @@ export const JarvisDesktop3D: React.FC<JarvisDesktop3DProps> = ({
         }
       }}
     >
+      {/* Round 7 (Dec 8, 2026, live failure #1): deterministic 2D
+          glow underlay — pure CSS, no WebGL. When the shader orb
+          renders it shows through the translucent edges and deepens
+          the green; when the canvas is black/transparent the CSS orb
+          IS the orb. The face sits above it. */}
+      <CssOrbGlow />
       {/* High-Tech Diagnostic HUD for performance scaling telemetry —
           collapsed to a dot + FPS by default (tap to expand DPR/TIER). */}
       <button

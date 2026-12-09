@@ -286,7 +286,24 @@ export const App: React.FC = () => {
   // mode except the explicit '2d' renders immersive. '2d' is reachable
   // at runtime only (WebGL crash cascade) so a dead GPU can still
   // reach the desk. See lib/mobileWorkspace.effectiveWorkspaceMode.
-  const effectiveWorkspaceMode = resolveEffectiveWorkspaceMode(isMobile, workspaceMode);
+  //
+  // Round 7 (Dec 8, 2026, live failure #4): the old rule forced
+  // immersive at render time on ANY viewport under 768px, so tapping
+  // "3D Split" on a phone did nothing — the menu kept highlighting
+  // "3D Universe" and the Split tab bar (App Preview / File System /
+  // Document / Workflow) was unreachable. The first load still opens
+  // immersive on a phone; but once the user explicitly picks a mode,
+  // `userChoseMode` flips true and the pick wins. chooseWorkspaceMode
+  // is the ONLY user-initiated mode path (Header, SettingsPanel, the
+  // dispatcher 'setMode' command, Workspace2D's own control); the
+  // crash-cascade paths keep the raw setter so a dead GPU still
+  // reaches the desk.
+  const [userChoseMode, setUserChoseMode] = useState(false);
+  const chooseWorkspaceMode = useCallback((mode: WorkspaceMode | ((prev: WorkspaceMode) => WorkspaceMode)) => {
+    setUserChoseMode(true);
+    setWorkspaceMode(mode);
+  }, []);
+  const effectiveWorkspaceMode = resolveEffectiveWorkspaceMode(isMobile, workspaceMode, userChoseMode);
   const [active2dNodeId, setActive2dNodeId] = useState<string | null>(null);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   // Voice listening toggle (N7: orb click toggles it; Esc stops it; passed
@@ -686,7 +703,7 @@ export const App: React.FC = () => {
         if (isSearchOpen) setIsSearchOpen(false);
       } else if (e.altKey && e.shiftKey && e.key.toLowerCase() === 'm') {
         e.preventDefault();
-        setWorkspaceMode(prev => prev === 'immersive' ? '2d' : 'immersive');
+        chooseWorkspaceMode(prev => prev === 'immersive' ? '2d' : 'immersive');
       } else if (e.altKey && e.key.toLowerCase() === 'm') {
         e.preventDefault();
         if (minimizedPanelIds.length > 0) {
@@ -1400,7 +1417,7 @@ export const App: React.FC = () => {
       closeAll: handleCloseAll,
       getActivePanels: () => activePanelIdList,
       getClusters: () => clusters,
-      setMode: (mode: WorkspaceMode) => setWorkspaceMode(mode),
+      setMode: (mode: WorkspaceMode) => chooseWorkspaceMode(mode),
       dispatchCommand: async (action: string, payload: any) => {
         // Defect 7: dispatch requires the bearer token (sessionStorage,
         // set by the Terminal panel unlock). Without it the server 401s.
@@ -1750,7 +1767,7 @@ const mockShatterpointData = {
           deskConfig={deskConfig}
           onDeskConfigChange={setDeskConfig}
           workspaceMode={workspaceMode}
-          onWorkspaceModeChange={setWorkspaceMode}
+          onWorkspaceModeChange={chooseWorkspaceMode}
           onResetWorkspace={handleResetWorkspace}
           onOpenModelPanel={() => handleAppClick('ModelOrchestratorPanel')}
           modelLoaded={isModelLoaded}
@@ -2166,7 +2183,7 @@ const mockShatterpointData = {
             mode. */}
         <Header 
           workspaceMode={effectiveWorkspaceMode}
-          onWorkspaceModeChange={setWorkspaceMode}
+          onWorkspaceModeChange={chooseWorkspaceMode}
           onOpenSearch={() => setIsSearchOpen(true)}
           onOpenAllPanels={handleOpenAllPanels}
           onCloseAllPanels={handleCloseAllPanels}
@@ -2324,7 +2341,7 @@ const mockShatterpointData = {
                   handlePinPanel={handlePinPanel}
                   getPanelContent={getPanelContent}
                   PANEL_DEFINITIONS={PANEL_DEFINITIONS}
-                  setWorkspaceMode={setWorkspaceMode}
+                  setWorkspaceMode={chooseWorkspaceMode}
                   workspaceMode={workspaceMode}
                   deskConfig={deskConfig}
                   onDeskConfigChange={setDeskConfig}
@@ -2344,7 +2361,7 @@ const mockShatterpointData = {
               handlePinPanel={handlePinPanel}
               getPanelContent={getPanelContent}
               PANEL_DEFINITIONS={PANEL_DEFINITIONS}
-              setWorkspaceMode={setWorkspaceMode}
+              setWorkspaceMode={chooseWorkspaceMode}
               workspaceMode={workspaceMode}
               deskConfig={deskConfig}
               onDeskConfigChange={setDeskConfig}
@@ -2719,7 +2736,7 @@ const mockShatterpointData = {
             setIsSearchOpen(false);
           }}
           workspaceMode={effectiveWorkspaceMode}
-          onWorkspaceModeChange={setWorkspaceMode}
+          onWorkspaceModeChange={chooseWorkspaceMode}
           onCloseAllPanels={handleCloseAllPanels}
           onOpenAllPanels={handleOpenAllPanels}
         />
