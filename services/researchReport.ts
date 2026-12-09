@@ -70,7 +70,7 @@
 
 import { searchWeb, type WebSearchResult } from '../lib/webSearch';
 import { documentStore, documentDownload, type StoredDocument } from './DocumentStore';
-import { CODEXA_GENERATE_ENDPOINT, GATEWAY_TIMEOUT_MS } from './appBuilder';
+import { CODEXA_GENERATE_ENDPOINT, GATEWAY_MAX_TOKENS, GATEWAY_TIMEOUT_MS } from './appBuilder';
 
 export type ResearchAnalysisEngine = 'codexa-gateway' | 'extractive-fallback';
 
@@ -371,7 +371,10 @@ async function callGatewayText(
     const res = await fetchImpl(CODEXA_GENERATE_ENDPOINT, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages: [{ role: 'user', content: prompt }] }),
+      // Round 5: request the full token budget — the gateway defaults
+      // to 512 tokens when max_tokens is absent, which truncates any
+      // synthesis longer than ~1,500 chars. See GATEWAY_MAX_TOKENS.
+      body: JSON.stringify({ messages: [{ role: 'user', content: prompt }], max_tokens: GATEWAY_MAX_TOKENS }),
       signal: controller.signal,
     });
     if (!res.ok) {

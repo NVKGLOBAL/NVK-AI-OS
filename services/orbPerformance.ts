@@ -33,6 +33,15 @@ export interface OrbRenderConfig {
   stars: number;
   /** Lattice shells rendered around the core (0–2). */
   latticeShells: number;
+  /**
+   * Stream-band frequency scale for the core shader (1.0 = authored).
+   * Round 5 (Dec 8, 2026): at DPR 0.6 the fine authored bands
+   * (lon*5, lat*9) alias into a uniform wash when upscaled — the
+   * live core read as a flat pale disc. Lower detail makes the bands
+   * coarser and higher-contrast, so they survive a low-res canvas.
+   * Minimal quality keeps the glow: it never drops below 0.55.
+   */
+  streamDetail: number;
 }
 
 /** Idle-FPS target (#33) and the guard floor (#48). */
@@ -45,9 +54,15 @@ export const ORB_GUARD_UP_WINDOWS = 3;
 export const ORB_COST_BUDGET = 100;
 
 export const ORB_QUALITY_CONFIGS: Record<OrbQuality, OrbRenderConfig> = {
-  full: { particles: 600, bloomStrength: 0.7, bloomRadius: 0.35, dpr: 1.0, stars: 1500, latticeShells: 2 },
-  reduced: { particles: 300, bloomStrength: 0.35, bloomRadius: 0.3, dpr: 0.75, stars: 500, latticeShells: 1 },
-  minimal: { particles: 120, bloomStrength: 0, bloomRadius: 0, dpr: 0.6, stars: 0, latticeShells: 0 },
+  full: { particles: 600, bloomStrength: 0.7, bloomRadius: 0.35, dpr: 1.0, stars: 1500, latticeShells: 2, streamDetail: 1.0 },
+  reduced: { particles: 300, bloomStrength: 0.35, bloomRadius: 0.3, dpr: 0.75, stars: 500, latticeShells: 1, streamDetail: 0.75 },
+  // Round 5: minimal keeps the LOOK. The old minimal (DPR 0.6, no
+  // lattice, no bloom) rendered the live core as a flat pale disc —
+  // the guard "fixed" the FPS by deleting the glow. Minimal now
+  // floors DPR at 0.75, keeps one lattice shell, and drops the
+  // stream frequency (streamDetail 0.55) so the green bands stay
+  // legible on the low-res canvas instead of aliasing to a wash.
+  minimal: { particles: 150, bloomStrength: 0, bloomRadius: 0, dpr: 0.75, stars: 0, latticeShells: 1, streamDetail: 0.55 },
 };
 
 /** The pre-fix live config, for the budget test: it must be over budget. */
@@ -58,6 +73,7 @@ export const ORB_LEGACY_CONFIG: OrbRenderConfig = {
   dpr: 1.25,
   stars: 3000,
   latticeShells: 2,
+  streamDetail: 1.0,
 };
 
 export interface OrbCostEstimate {

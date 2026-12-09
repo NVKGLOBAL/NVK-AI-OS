@@ -1033,13 +1033,16 @@ unifiedCapabilityRegistry.register(
 // (Dec 8, 2026 upgrade). The old implementation emitted the same
 // 386-character canned React template for every prompt and reported
 // `verified: true` — a chess game that was only a heading. Now the
-// prompt goes through services/appBuilder: a verified offline
-// template when one matches (chess, todo, calculator), otherwise the
-// CODEXA cloud gateway with strict validation and one repair retry.
-// A failure THROWS an honest error (the runtime marks the run failed)
-// instead of creating a fake artifact. The artifact is type 'app' and
-// carries its engine in metadata, so the App Preview panel can show
-// exactly what made it.
+// prompt goes through services/appBuilder: when cloud generation is
+// on, EVERY request generates through the CODEXA gateway (games split
+// first — see appBuilder.ts); templates are the offline fallback only
+// (cloud off). Round 5 removed the chess template entirely — a chess
+// request must GENERATE, never serve canned code (NvK, Dec 8 17:00
+// PT). A failure THROWS an honest error (the runtime marks the run
+// failed) instead of creating a fake artifact. The artifact is type
+// 'app' and carries its engine in metadata, so the App Preview panel
+// can show exactly what made it. Round 5: the built app is ALSO saved
+// to File System as a real .html document.
 unifiedCapabilityRegistry.register(
   {
     id: 'software.generate',
@@ -1074,10 +1077,26 @@ unifiedCapabilityRegistry.register(
         },
       });
       nvkEventBus.publish({ type: 'artifact.created', artifactId });
+      // Round 5 (Dec 8, 2026): a built app also lands in File System
+      // as a real .html document — the live test built a 3D
+      // visualization that "was not in File System" anywhere. The
+      // save is best-effort: a store failure must never fail the
+      // build that already succeeded.
+      let savedDocId: string | null = null;
+      try {
+        const saved = await documentStore.createDocument({
+          title: `${built.title} (app)`,
+          type: 'document',
+          content: built.html,
+        });
+        savedDocId = saved.id;
+      } catch (e) {
+        console.warn('[software.generate] app file save to File System failed (build still succeeded):', e);
+      }
 
       return {
         artifactId,
-        message: `Built "${built.title}" — ${built.engineLabel}. Open App Preview to use it, download it, or deploy it to GitHub.`,
+        message: `Built "${built.title}" — ${built.engineLabel}. Open App Preview to use it, download it, or deploy it to GitHub.${savedDocId ? ` Saved in File System as "${built.title} (app)".` : ''}`,
         evidence: [
           {
             type: 'artifact_created',

@@ -172,6 +172,7 @@ export const LocalLLMProvider: React.FC<{ children: ReactNode }> = ({ children }
   const [isGenerating, setIsGenerating] = useState(false);
   const [loadProgress, setLoadProgress] = useState(0);
   const [loadStatus, setLoadStatus] = useState("Idle");
+  const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   
   const [selectedModel, setSelectedModel] = useState<string>(() => {
@@ -384,11 +385,45 @@ export const LocalLLMProvider: React.FC<{ children: ReactNode }> = ({ children }
 
     if (isModelLoaded && engineRef.current && selectedModel === targetModel) return;
 
-    // WebGPU Availability Guard
-    if (!(navigator as any).gpu) {
+    // Round 5 (#47 fix): loading state starts HERE, at the tap — not
+    // at the first progress callback. The old code only showed
+    // progress after WebLLM's initProgressCallback fired, which can
+    // be 20s+ after the tap (worker spawn, adapter request, cache
+    // probe); until then the panel showed no percentage and the tap
+    // looked dead. isLoading drives the progress UI from 0%.
+    setIsLoading(true);
+    setLoadProgress(0);
+    setLoadStatus("Checking WebGPU…");
+    setError(null);
+
+    // WebGPU Availability Guard — round 5: `navigator.gpu` existing
+    // is NOT enough. Headless Chrome exposes navigator.gpu with no
+    // adapter behind it, so the old guard passed and the engine
+    // creation then failed silently before any progress callback.
+    // requestAdapter() is the real preflight: no adapter = fail fast
+    // with a NAMED error (WebGPU unavailable), not a bare "Error".
+    const gpu = (navigator as any).gpu;
+    if (!gpu) {
       const gpuError = new Error("WebGPU is not enabled. Local models require GPU acceleration via Chrome/Edge/Arc.");
       setError(gpuError);
       setLoadStatus("Error");
+      setIsLoading(false);
+      return;
+    }
+    let adapter: unknown = null;
+    try {
+      adapter = await gpu.requestAdapter();
+    } catch (e) {
+      adapter = null;
+    }
+    if (!adapter) {
+      const adapterError = new Error(
+        "WebGPU unavailable: this browser returned no GPU adapter, so the local model cannot load here. " +
+          "Use Chrome/Edge on a device with a GPU, or keep using the free cloud gateway — it still answers.",
+      );
+      setError(adapterError);
+      setLoadStatus("Error");
+      setIsLoading(false);
       return;
     }
 
@@ -445,6 +480,7 @@ export const LocalLLMProvider: React.FC<{ children: ReactNode }> = ({ children }
       setIsModelLoaded(true);
       setLoadStatus("Ready");
       setLoadProgress(100);
+      setIsLoading(false);
     } catch (err) {
       console.error(`Critical failure in ${targetModel} Core:`, err);
       const errorMessage = err instanceof Error ? err.message : String(err);
@@ -452,13 +488,16 @@ export const LocalLLMProvider: React.FC<{ children: ReactNode }> = ({ children }
       let displayError = errorMessage;
       // Handle the specific Cache error with actionable advice
       if (errorMessage.includes("Cache") || errorMessage.includes("fetch") || errorMessage.includes("add")) {
-        displayError = "Lattice Sync Failure: A model shard could not be cached. This usually happens due to an incorrect URL or network timeout. Check your internet and try 'Reset Core'.";
+        displayError = "Network / cache failure: a model shard could not be downloaded or cached. This usually happens due to an incorrect URL or network timeout. Check your internet and try 'Reset Core'.";
       } else if (errorMessage.includes("VRAM") || errorMessage.includes("out of memory")) {
         displayError = `GPU VRAM Exhausted. Close other GPU-heavy tabs.`;
+      } else if (/webgpu|gpu|adapter/i.test(errorMessage)) {
+        displayError = `WebGPU failure while starting the engine: ${errorMessage} The local model cannot run in this browser — the free cloud gateway still answers.`;
       }
 
       setError(new Error(displayError));
       setLoadStatus("Error");
+      setIsLoading(false);
       engineRef.current = null;
       setIsModelLoaded(false);
     }
@@ -699,6 +738,7 @@ export const LocalLLMProvider: React.FC<{ children: ReactNode }> = ({ children }
     <LocalLLMContext.Provider value={{
       isModelLoaded,
       isGenerating,
+      isLoading,
       loadProgress,
       loadStatus,
       error,

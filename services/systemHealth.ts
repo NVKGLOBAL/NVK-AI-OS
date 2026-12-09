@@ -24,17 +24,29 @@
  *     for /api/* = no backend = UNAVAILABLE (local help/status/ping
  *     commands still answer in-panel; shell execution does not).
  *     HTTP 5xx = DEGRADED. Timeout / network error = UNAVAILABLE.
- *   Proxy Fetch (free cloud gateway) — GET the CODEXA /ai/generate
- *     endpoint with no body: a GET can never trigger a generation,
- *     and any HTTP answer (even 405, the endpoint wants POST)
- *     proves the worker is up = CONNECTED. HTTP 5xx = DEGRADED.
- *     Timeout / network error = UNAVAILABLE.
+ *   Proxy Fetch (free cloud gateway) — GET the CODEXA /ai/status
+ *     endpoint: it answers 200 + JSON { ok: true } with
+ *     `Access-Control-Allow-Origin: *`, so a cross-origin browser
+ *     fetch can actually read the answer. The old probe did GET
+ *     /ai/generate instead — that returns 405 with NO CORS header,
+ *     so the browser blocks reading the response and fetch rejects
+ *     with "Failed to fetch" even though the worker is up. That is
+ *     exactly what the Dec 8 round-5 live test saw: "Free cloud
+ *     gateway: UNAVAILABLE" in red while the worker was healthy and
+ *     the research synthesis (POST /ai/generate, which DOES carry
+ *     CORS) worked fine. A GET can never trigger a generation, and
+ *     /ai/status costs nothing. HTTP 5xx = DEGRADED. A 200 that is
+ *     not JSON, or JSON with ok !== true = DEGRADED (worker up but
+ *     unhealthy). Timeout / network error = UNAVAILABLE.
  *
  * All probes take an injected fetch/store so tests can stub every
  * state without a network. Pure module — no React, no DOM.
  */
 import { documentStore, type DocumentStore } from './DocumentStore';
-import { CODEXA_GENERATE_ENDPOINT } from './appBuilder';
+import { CODEXA_WORKER_BASE } from './appBuilder';
+
+/** The worker's CORS-enabled status endpoint — the gateway probe target. */
+export const CODEXA_STATUS_ENDPOINT = `${CODEXA_WORKER_BASE}/ai/status`;
 
 export type HealthStatus = 'CONNECTED' | 'DEGRADED' | 'UNAVAILABLE' | 'CHECKING';
 
@@ -134,15 +146,36 @@ export async function probeGateway(
 ): Promise<HealthProbeResult> {
   try {
     const { value: res, latencyMs } = await timed(() =>
-      fetchImpl(CODEXA_GENERATE_ENDPOINT, { method: 'GET', signal: AbortSignal.timeout(timeoutMs) }),
+      fetchImpl(CODEXA_STATUS_ENDPOINT, { method: 'GET', signal: AbortSignal.timeout(timeoutMs) }),
     );
     if (res.status >= 500) {
       return { status: 'DEGRADED', detail: `gateway answered HTTP ${res.status}`, latencyMs };
     }
-    // Any other HTTP answer (200, 404, 405 — the endpoint wants POST)
-    // proves the worker is up. A GET carries no body and triggers no
-    // generation, so this probe costs nothing.
-    return { status: 'CONNECTED', detail: `gateway reachable (HTTP ${res.status})`, latencyMs };
+    if (res.status !== 200 || !isJsonResponse(res)) {
+      return {
+        status: 'DEGRADED',
+        detail: `gateway answered HTTP ${res.status} but /ai/status was not JSON — worker up, status unreadable`,
+        latencyMs,
+      };
+    }
+    let body: { ok?: unknown } = {};
+    try {
+      body = (await res.json()) as { ok?: unknown };
+    } catch {
+      return {
+        status: 'DEGRADED',
+        detail: 'gateway answered 200 but /ai/status was not parseable JSON',
+        latencyMs,
+      };
+    }
+    if (body.ok !== true) {
+      return {
+        status: 'DEGRADED',
+        detail: 'gateway answered /ai/status with ok !== true — worker up but unhealthy',
+        latencyMs,
+      };
+    }
+    return { status: 'CONNECTED', detail: 'gateway reachable — /ai/status ok:true', latencyMs };
   } catch (e) {
     const aborted = (e as Error)?.name === 'TimeoutError' || (e as Error)?.name === 'AbortError';
     return {

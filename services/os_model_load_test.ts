@@ -70,6 +70,36 @@ check(
   'context loadModel guards WebGPU honestly instead of hanging',
   ctx.includes('WebGPU is not enabled'),
 );
+// Round 5 (Dec 8, 2026): the live test tapped Load, saw no percentage
+// for 20s, then a bare "Load failed (Error)". Root causes: progress
+// UI keyed off loadProgress > 0 (no callback fires until the worker
+// + adapter + cache probe finish), the guard only checked that
+// navigator.gpu EXISTS (headless Chrome has it with no adapter), and
+// the panel printed loadStatus ("Error") instead of the real message.
+check(
+  'round 5: context sets isLoading at the tap (progress UI from 0%)',
+  ctx.includes('setIsLoading(true)') && ctx.includes('setLoadProgress(0)') && ctx.includes('Checking WebGPU'),
+  'no isLoading-at-tap in loadModel',
+);
+check(
+  'round 5: context preflights WebGPU with requestAdapter (not just navigator.gpu)',
+  ctx.includes('requestAdapter') && ctx.includes('no GPU adapter'),
+  'no requestAdapter preflight in loadModel',
+);
+check(
+  'round 5: context exposes isLoading for the panel',
+  ctx.includes('isLoading,') && ctx.includes('const [isLoading, setIsLoading]'),
+);
+check(
+  'round 5: panel keys loading off isLoading (not loadProgress > 0)',
+  panel.includes('isLoading') && panel.includes('!isModelLoaded && isLoading'),
+  'panel still keys loading off loadProgress',
+);
+check(
+  'round 5: panel shows the named load error, not bare (Error)',
+  panel.includes('loadError?.message') && panel.includes('Load failed —'),
+  'panel still prints loadStatus as the failure text',
+);
 
 if (failures > 0) {
   console.error(`\n${failures} check(s) failed.`);

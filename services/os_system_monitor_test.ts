@@ -11,8 +11,12 @@
  *   Terminal    — the /api/health JSON answer (Node backend present)
  *     vs the static deploy's HTML SPA fallback (no backend) vs
  *     timeout / network error;
- *   Proxy Fetch — any HTTP answer from the CODEXA gateway (a GET
- *     triggers no generation) vs 5xx vs timeout / network error.
+ *   Proxy Fetch — GET /ai/status, 200 + JSON { ok: true }, vs 5xx
+ *     vs non-JSON/ok:false vs timeout / network error. Round 5:
+ *     the old GET /ai/generate probe answered 405 with no CORS
+ *     header, so a real browser rejected the read ("Failed to
+ *     fetch") and the live monitor said UNAVAILABLE on a healthy
+ *     worker. /ai/status carries CORS *, so it is the probe now.
  * Every state is asserted with stubbed fetch/store — no network —
  * and the panel must contain no hardcoded CONNECTED row anymore.
  *
@@ -37,11 +41,12 @@ const check = (name: string, ok: boolean, detail = '') => {
   }
 };
 
-/** Minimal Response stub: only what the probes read (status, headers.get). */
-function stubResponse(status: number, contentType: string) {
+/** Minimal Response stub: only what the probes read (status, headers.get, json). */
+function stubResponse(status: number, contentType: string, jsonBody: unknown = { ok: true }) {
   return {
     status,
     headers: { get: (name: string) => (name.toLowerCase() === 'content-type' ? contentType : null) },
+    json: async () => jsonBody,
   } as unknown as Response;
 }
 function stubFetch(res: Response | Error) {
@@ -81,18 +86,31 @@ abortErr.name = 'TimeoutError';
 const termTimeout = await probeTerminal(stubFetch(abortErr), 1000);
 check('terminal UNAVAILABLE (not a crash) on timeout', termTimeout.status === 'UNAVAILABLE' && termTimeout.detail.includes('timed out'), termTimeout.detail);
 
-// 3 — Gateway probe: any HTTP answer / 5xx / down. A GET must never
-// trigger a generation — the probe uses method GET with no body.
+// 3 — Gateway probe: GET /ai/status, 200 + JSON { ok: true }.
+// Round 5 (Dec 8, 2026): the old probe did GET /ai/generate, which
+// answers 405 with NO CORS header — a real browser blocks reading
+// that response and fetch rejects with "Failed to fetch", so the live
+// monitor read UNAVAILABLE while the worker was healthy. /ai/status
+// answers JSON with Access-Control-Allow-Origin: *, so a cross-origin
+// browser fetch can read it. A GET must never trigger a generation —
+// the probe uses method GET with no body.
 let gatewayMethod = '';
 let gatewayBody: unknown = 'unset';
+let gatewayUrl = '';
 const gwFetch = (async (url: string, init?: RequestInit) => {
+  gatewayUrl = url;
   gatewayMethod = init?.method ?? 'GET';
   gatewayBody = (init as { body?: unknown })?.body;
-  return stubResponse(405, 'application/json');
+  return stubResponse(200, 'application/json', { ok: true });
 }) as unknown as typeof fetch;
-const gw405 = await probeGateway(gwFetch, 1000);
-check('gateway CONNECTED on HTTP 405 (endpoint wants POST — the worker is up)', gw405.status === 'CONNECTED', gw405.detail);
+const gwOk = await probeGateway(gwFetch, 1000);
+check('gateway CONNECTED on /ai/status 200 + JSON { ok: true }', gwOk.status === 'CONNECTED', gwOk.detail);
+check('gateway probe hits /ai/status (CORS-enabled), not /ai/generate', gatewayUrl.endsWith('/ai/status'), gatewayUrl);
 check('gateway probe uses GET with no body (never triggers a generation)', gatewayMethod === 'GET' && gatewayBody === undefined, `method ${gatewayMethod}`);
+const gwNotOk = await probeGateway(stubFetch(stubResponse(200, 'application/json', { ok: false })), 1000);
+check('gateway DEGRADED when /ai/status answers ok:false', gwNotOk.status === 'DEGRADED', gwNotOk.detail);
+const gwHtml = await probeGateway(stubFetch(stubResponse(200, 'text/html')), 1000);
+check('gateway DEGRADED when /ai/status is not JSON', gwHtml.status === 'DEGRADED', gwHtml.detail);
 const gw500 = await probeGateway(stubFetch(stubResponse(500, 'application/json')), 1000);
 check('gateway DEGRADED on HTTP 5xx', gw500.status === 'DEGRADED', gw500.detail);
 const gwDown = await probeGateway(stubFetch(new Error('fetch failed')), 1000);
@@ -113,8 +131,8 @@ const allDown = await probeSystemHealth({
   store: { storageMode: async () => 'memory', listDocuments: async () => [] },
 });
 check(
-  'combined probe on the static deploy: filesystem DEGRADED, terminal + gateway honest',
-  allDown.filesystem.status === 'DEGRADED' && allDown.terminal.status === 'UNAVAILABLE' && allDown.proxyFetch.status === 'CONNECTED',
+  'combined probe on the static deploy: filesystem DEGRADED, terminal UNAVAILABLE, gateway DEGRADED (status not JSON)',
+  allDown.filesystem.status === 'DEGRADED' && allDown.terminal.status === 'UNAVAILABLE' && allDown.proxyFetch.status === 'DEGRADED',
   JSON.stringify(allDown),
 );
 

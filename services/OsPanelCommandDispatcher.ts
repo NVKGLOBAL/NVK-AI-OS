@@ -26,6 +26,8 @@
 import { executePanelControl, setPanelColor, setSeekerAura, panelDisplayName } from './OsPanelBusService';
 import { getOsPanelBusSnapshot, listOsPanels } from '../lib/stores/osPanelBusStore';
 import { inferMood, resolveColorName } from '../lib/osPanelColors';
+import { artifactRegistry, type Artifact } from '../src/nvk/artifacts/ArtifactRegistry';
+import { selectAppPreviewArtifact } from './appPreviewSelection';
 
 export interface PanelCommandResult {
   handled: boolean;
@@ -90,6 +92,37 @@ function resolveTarget(phrase: string): { id: string | null; reason?: string } {
     return { id: null, reason: `"${phrase}" matches more than one panel (${res.ambiguous.join(', ')}) — please be more specific.` };
   }
   return { id: null, reason: `I couldn't find a panel called "${phrase}".` };
+}
+
+/**
+ * Round 5 (Dec 8, 2026): resolve a phrase to a BUILT APP ("open the
+ * Orbiting Particles visualization in App Preview"). The old code only
+ * resolved panel ids, so naming a built artifact died with "I
+ * couldn't find a panel called 'the Orbiting Particles visualization
+ * in App Preview'". A trailing "in app preview" is stripped first —
+ * it names the destination, not the app. Exact title wins, otherwise
+ * a unique substring or all-words match wins; multiple matches are
+ * ambiguous, never guessed.
+ */
+export function resolveBuiltApp(phrase: string): { artifact: Artifact | null; ambiguous?: string[] } {
+  let norm = phrase.trim().toLowerCase();
+  norm = norm.replace(/\s+in\s+(the\s+)?app\s+preview\s*$/, '');
+  norm = norm.replace(/\s+app\s+preview\s*$/, '');
+  norm = normalizePhrase(norm);
+  if (norm.length === 0) return { artifact: null };
+  const apps = artifactRegistry.getAllArtifacts().filter((a) => a.type === 'app');
+  const exact = apps.find((a) => a.title.toLowerCase() === norm);
+  if (exact) return { artifact: exact };
+  const words = norm.split(/\s+/).filter(Boolean);
+  const candidates = apps.filter((a) => {
+    const title = a.title.toLowerCase();
+    if (title.includes(norm)) return true;
+    return words.length > 0 && words.every((w) => title.includes(w));
+  });
+  const unique = [...new Map(candidates.map((c) => [c.id, c])).values()];
+  if (unique.length === 1) return { artifact: unique[0] };
+  if (unique.length > 1) return { artifact: null, ambiguous: unique.map((c) => c.title) };
+  return { artifact: null };
 }
 
 function wordsOf(utterance: string): string[] {
@@ -196,8 +229,37 @@ export function dispatchPanelCommand(utterance: string): PanelCommandResult {
   }
 
   // Open: "open the Flower of Life panel" / "show Seeker Aura".
+  // Round 5: a BUILT APP resolves first ("open the Orbiting
+  // Particles visualization in App Preview") — the old code only
+  // resolved panel ids, so naming a built artifact died with "I
+  // couldn't find a panel called 'the Orbiting Particles
+  // visualization in App Preview'". The app opens inside App
+  // Preview, selected, not as a new panel.
   if (['open', 'show', 'display'].includes(verb) && words.length >= 2) {
     const panelPhrase = words.slice(1).join(' ');
+    const appMatch = resolveBuiltApp(panelPhrase);
+    if (appMatch.artifact) {
+      selectAppPreviewArtifact(appMatch.artifact.id);
+      const result = executePanelControl('open', 'AppPreviewPanel');
+      if (!result.ok) {
+        return { handled: true, ok: false, action: 'open', reason: `The App Preview panel could not be opened.` };
+      }
+      return {
+        handled: true,
+        ok: true,
+        action: 'open',
+        panelId: 'AppPreviewPanel',
+        confirmation: `Opened "${appMatch.artifact.title}" in App Preview.`,
+      };
+    }
+    if (appMatch.ambiguous) {
+      return {
+        handled: true,
+        ok: false,
+        action: 'open',
+        reason: `"${panelPhrase}" matches more than one built app (${appMatch.ambiguous.join(', ')}) — please be more specific.`,
+      };
+    }
     const target = resolveTarget(panelPhrase);
     if (!target.id) {
       return { handled: true, ok: false, action: 'open', reason: target.reason };

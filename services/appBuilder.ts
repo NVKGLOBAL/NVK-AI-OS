@@ -35,6 +35,18 @@ import { detectTemplate } from './appTemplates';
 export const CODEXA_WORKER_BASE = 'https://codexa.nvkglobal.workers.dev';
 export const CODEXA_GENERATE_ENDPOINT = `${CODEXA_WORKER_BASE}/ai/generate`;
 export const GATEWAY_TIMEOUT_MS = 45_000;
+
+/**
+ * Build calls ask for the full 4096-token budget (GATEWAY_MAX_TOKENS),
+ * and a full game at that budget takes longer than the 45s research
+ * timeout — the live chess run timed out at 45s mid-generation.
+ * Builds get 90s per call. The split path makes two calls, so a game
+ * build can take up to ~3 minutes wall-clock in the worst case
+ * (split ×2 + single + repair); that is the honest cost of generating
+ * a real game through the gateway, and the UI shows progress while
+ * it runs.
+ */
+export const BUILD_GATEWAY_TIMEOUT_MS = 90_000;
 export const APP_MAX_BYTES = 400_000;
 export const CLOUD_FLAG_KEY = 'nvk-app-builder-cloud';
 
@@ -143,6 +155,41 @@ export function validateAppHtml(html: string): { ok: boolean; errors: string[] }
             .replace(/\bexport\s+(default\s+)?/g, '')
         : code;
       new Function(classic);
+      // Round 5: a `const` that is later reassigned (score++,
+      // enemies = ...) parses fine but throws at runtime on the FIRST
+      // frame — the live Aether Drift output died exactly this way
+      // (const score/enemies reassigned every tick). Strings and
+      // comments are stripped first so a `const` inside prose cannot
+      // false-positive; a `.name =` property write is not a
+      // reassignment of the const itself.
+      const bare = classic
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/\/\/[^\n]*/g, '')
+        .replace(/'(?:[^'\\]|\\.)*'/g, "''")
+        .replace(/"(?:[^"\\]|\\.)*"/g, '""')
+        .replace(/`(?:[^`\\]|\\.)*`/g, '``');
+      // Only reassignments AFTER the declaration count — the
+      // declaration itself (`const score = 0`) is not one. And the
+      // scan is deliberately scope-blind, so it only fires when the
+      // name is declared EXACTLY ONCE in the whole script: a name
+      // that also appears as a function parameter or a local in
+      // another function (turn/piece/moves in a chess engine) is
+      // shadowing, not a reassignment, and the check stays silent
+      // rather than false-positive.
+      for (const m of bare.matchAll(/\bconst\s+([A-Za-z_$][\w$]*)\s*=/g)) {
+        const name = m[1];
+        const decls =
+          (bare.match(new RegExp(`\\b(const|let|var)\\s+${name}\\b`, 'g')) ?? []).length +
+          (bare.match(new RegExp(`\\bfunction\\s+${name}\\s*\\(`, 'g')) ?? []).length +
+          (bare.match(new RegExp(`\\(\\s*${name}\\s*[,)]`, 'g')) ?? []).length +
+          (bare.match(new RegExp(`,\\s*${name}\\s*[,)]`, 'g')) ?? []).length +
+          (bare.match(new RegExp(`\\b${name}\\s*=>`, 'g')) ?? []).length;
+        if (decls > 1) continue;
+        const after = bare.slice((m.index ?? 0) + m[0].length);
+        if (new RegExp(`(?<![\\w$.])${name}\\s*(\\+\\+|--|\\+=|-=|\\*=|/=|=)(?!=)`).test(after)) {
+          errors.push(`JavaScript error: '${name}' is declared const but reassigned — use let, or never reassign it`);
+        }
+      }
     } catch (e) {
       errors.push(`JavaScript syntax error: ${String((e as Error)?.message || e)}`);
     }
@@ -170,7 +217,9 @@ export function buildGatewayPrompt(request: string): string {
     `- ONE file. Inline CSS in <style> and JavaScript in <script> only — no external scripts, styles, fonts, or images.\n` +
     `- Start with <!DOCTYPE html> and end with </html>. The file must be COMPLETE.\n` +
     `- It must be a WORKING app with real interactive functionality for the request — not a placeholder, not a landing page, not a heading that says it is initialized.\n` +
+    `- Every element the script queries (getElementById, querySelector) MUST exist in the HTML — never query for an element you did not put in the page. A missing element throws on load and the app never starts.\n` +
     `- Keep it compact (under ~150 lines, minimal CSS, short names) — the reply length is limited, so a long file gets cut off.\n` +
+    `- Declare every variable with let — never const. A const that is later reassigned throws at runtime.\n` +
     `- For 3D apps: use the LOCAL three.js runtime — include <script type="importmap">{"imports":{"three":"./three-sandbox/three.module.min.js","three/addons/":"./three-sandbox/addons/"}}</script> and import from 'three' and 'three/addons/controls/OrbitControls.js'. Never a CDN, never an external script.\n` +
     `- Return ONLY the HTML code. No explanation, no markdown fences.`
   );
@@ -189,6 +238,25 @@ export interface GatewayResult {
   model?: string;
 }
 
+/**
+ * The CODEXA gateway's /ai/generate caps output at max_tokens, and its
+ * DEFAULT is 512 tokens (~1,500–1,800 chars) when the caller sends no
+ * max_tokens — the worker clamps body.max_tokens to [300, 4096] with
+ * a 512 default (codexa-build/worker.js, clampNumber(body.max_tokens
+ * ?? body.maxTokens, 512, MIN_TOKENS_FLOOR, MAX_TOKENS_CAP)).
+ *
+ * Round 5 (Dec 8, 2026): this was the REAL truncation bug. Every OS
+ * gateway call sent { messages } with no max_tokens and silently got
+ * 512 tokens per call — all four game-split diagnostic replies landed
+ * at 1,471–1,779 chars, and every "cut off before </html>" was the
+ * 512-token ceiling, not the model failing. The #40 split work (2
+ * parts × 512 tokens ≈ 3KB) could only ever build small apps, which
+ * is why the habit tracker capped at 8/10. The builder now requests
+ * the full 4096-token cap on every call. No CODEXA change needed —
+ * the worker already accepts max_tokens; the OS just never sent it.
+ */
+export const GATEWAY_MAX_TOKENS = 4096;
+
 /** Raw gateway text call (no HTML extraction) — the split path needs
  * part 1, which is HTML with no </html> by design. */
 export async function callCodexaText(
@@ -202,7 +270,7 @@ export async function callCodexaText(
     const res = await fetchImpl(CODEXA_GENERATE_ENDPOINT, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages: [{ role: 'user', content: prompt }] }),
+      body: JSON.stringify({ messages: [{ role: 'user', content: prompt }], max_tokens: GATEWAY_MAX_TOKENS }),
       signal: controller.signal,
     });
     if (!res.ok) {
@@ -251,7 +319,9 @@ export function buildPart1Prompt(request: string, compact = false): string {
     `- Start with <!DOCTYPE html>. Write the <head>, the CSS, the body HTML, and the FIRST HALF of the <script> — then STOP.\n` +
     `- End part 1 with the exact line ${SPLIT_MARKER} on its own line and stop there. Do NOT write </script>, </body> or </html> in part 1.\n` +
     `- Stop at the end of a COMPLETE statement — never in the middle of an if/for/switch block or an expression. Part 2 continues from a clean boundary.\n` +
+    `- Write REAL code for everything part 1 contains — no placeholder comments ('// ...', 'TODO', 'rest of the code here'), no empty stub functions. If the slice does not fit, write less of the page, never a stub.\n` +
     `- Keep part 1 under ${compact ? '70' : '100'} lines, minimal CSS, short names.\n` +
+    `- Declare every variable with let — never const. A const that is later reassigned throws at runtime.\n` +
     `- Return ONLY the HTML code. No explanation, no markdown fences.`
   );
 }
@@ -274,6 +344,144 @@ export function buildPart2Prompt(request: string, part1Tail: string, declared?: 
     `- Inline JavaScript only — no external scripts. Keep it compact: under 80 lines.\n` +
     `- Return ONLY the HTML code. No explanation, no markdown fences.`
   );
+}
+
+/**
+ * Round 5 (Dec 8, 2026 — NvK): a game prompt must GENERATE the game,
+ * never serve a canned template. A full game cannot fit one
+ * 4096-token gateway call — the Dec 8 live chess attempts proved
+ * that — so games go SPLIT-FIRST: two bounded calls with prompts
+ * that split the work at a clean boundary (rendering first, rules +
+ * AI / mechanics second). The prompts below are SPECS, not code: the
+ * model writes every line. The output is labelled codexa-gateway and
+ * validated by validateChessApp / validateGameApp before it is
+ * returned; a split that fails validation falls through to the
+ * normal single attempt + repair retry.
+ */
+export function isChessRequest(request: string): boolean {
+  return (request || '').toLowerCase().includes('chess');
+}
+
+export function isGameRequest(request: string): boolean {
+  const p = (request || '').toLowerCase();
+  if (p.includes('chess')) return true;
+  return /\bgames?\b/.test(p) || p.includes('arcade');
+}
+
+export function buildChessPart1Prompt(request: string, compact = false): string {
+  return (
+    `Write PART 1 of a complete single-file HTML 3D holographic chess game for this request: ${request}\n\n` +
+    `Rules:\n` +
+    `- ONE file. Start with <!DOCTYPE html>. Inline CSS in <style> only — no external styles, fonts, or images.\n` +
+    `- For 3D use the LOCAL three.js runtime — include <script type="importmap">{"imports":{"three":"./three-sandbox/three.module.min.js","three/addons/":"./three-sandbox/addons/"}}</script> and import from 'three' and 'three/addons/controls/OrbitControls.js'. Never a CDN, never an external script.\n` +
+    `- Body HTML: a turn indicator, a move list, a status line, a New Game button.\n` +
+    `- In <script type="module">: scene, camera, renderer, OrbitControls; a holographic board — 8x8 translucent glowing tiles on a dark background; 3D pieces built from simple primitives (boxes, cylinders, spheres, cones) — white pieces bright emissive, black pieces dark with a green rim glow; raycast click to select a piece and highlight its legal destination squares.\n` +
+    `- Do NOT define window.NVKChess in part 1 — part 2 defines it after the rules exist. If you define the hook here as stubs (/* TO BE IMPLEMENTED */, empty bodies), it stays stubbed and the game cannot be played.\n` +
+    `- The click handler must call a move(from, to) function that part 2 will define — name it move and keep it global so part 2 can fill it in.\n` +
+    `- Write the <head>, CSS, body HTML, and the FIRST HALF of the <script> — scene, board, pieces, selection — then STOP.\n` +
+    `- End part 1 with the exact line ${SPLIT_MARKER} on its own line and stop there. Do NOT write </script>, </body> or </html> in part 1.\n` +
+    `- Stop at the end of a COMPLETE statement — never in the middle of an if/for/switch block or an expression.\n` +
+    `- Write REAL code for everything part 1 contains — no placeholder comments ('// ...', 'TODO', 'rest of the code here'), no empty stub functions. If the slice does not fit, write less of the page, never a stub.\n` +
+    `- Keep part 1 under ${compact ? '70' : '100'} lines, minimal CSS, short names.\n` +
+    `- Declare every variable with let — never const. A const that is later reassigned throws at runtime.\n` +
+    `- Return ONLY the HTML code. No explanation, no markdown fences.`
+  );
+}
+
+export function buildChessPart2Prompt(request: string, part1Tail: string, declared?: { names: string[]; elementIds: string[] }): string {
+  const declaredNote =
+    declared && (declared.names.length > 0 || declared.elementIds.length > 0)
+      ? `\nAlready in part 1 — USE these, do NOT re-declare them:\n` +
+        (declared.names.length > 0 ? `- Variables/functions already declared: ${declared.names.join(', ')}\n` : '') +
+        (declared.elementIds.length > 0 ? `- Element ids already in the page: ${declared.elementIds.join(', ')} — only call getElementById on these ids\n` : '') +
+        `If you need a new variable, give it a name not in the list above.\n`
+      : '';
+  return (
+    `Continue PART 2 of the single-file HTML 3D holographic chess game for this request: ${request}\n\n` +
+    `The end of part 1 was:\n${part1Tail}\n` +
+    declaredNote +
+    `\nRules:\n` +
+    `- Return ONLY the continuation, starting right after ${SPLIT_MARKER}: finish the <script>, then close </script>, </body> and </html>.\n` +
+    `- Do NOT repeat the doctype, <head>, CSS or body HTML from part 1, and do NOT repeat ${SPLIT_MARKER}.\n` +
+    `- Part 2 must contain: the FULL chess rules — legal moves for every piece, check, checkmate, stalemate, castling, en passant, promotion to queen; an AI opponent that plays Black with minimax depth 2 and a material evaluation, moving automatically a short moment after White moves; applying a move moves the 3D piece mesh to its new square; the turn indicator, move list and status update on every move; a game-end banner on checkmate/stalemate/draw with the result; New Game resets the board.\n` +
+    `- At the end of part 2, define window.NVKChess = { move(from,to), legalMoves(), status(), board(), turn() } WIRED to the real rules you just wrote — move(from,to) must actually move a piece and return true/false, legalMoves() must return the real legal moves, status() the real game status. The hook must actually play, never return empty values or stubs.\n` +
+    `- Never use this.piece / this.board / this.anything inside an object literal — this is undefined there and the game throws on load. Use plain variables and the window.NVKChess hook instead.\n` +
+    `- Keep it compact: under 90 lines, short names. Plain JavaScript in the module script only.\n` +
+    `- Return ONLY the HTML code. No explanation, no markdown fences.`
+  );
+}
+
+export function buildGamePart1Prompt(request: string, compact = false): string {
+  return (
+    `Write PART 1 of a complete single-file HTML browser arcade game for this request: ${request}\n\n` +
+    `Rules:\n` +
+    `- ONE file. Start with <!DOCTYPE html>. Inline CSS in <style> and JavaScript in <script> only — no external scripts, styles, fonts, or images. Canvas 2D only, no WebGL.\n` +
+    `- Body HTML: a HUD (score, multiplier, lives/energy, high score), a mute button in the top-right, a start overlay with the controls AND a <button> that starts the game, a game-over overlay with final score and a Play Again button.\n` +
+    `- Every element the script queries (getElementById, querySelector) MUST exist in the body HTML — never query for a button, canvas, or overlay you did not put in the HTML. A missing element throws on load and the game never starts.\n` +
+    `- The game must be a REAL game, not a demo: a player the user controls, hazards/enemies, scoring, escalating difficulty, a win/lose end state, and instant replay. The first 10 seconds must teach the core mechanic through play, not a wall of rules text.\n` +
+    `- Controls: mouse/touch follow AND WASD/arrow keys, plus click-and-hold or Spacebar for boost/overdrive. Touch must work on a phone (thumb reach, no hover-only controls).\n` +
+    `- In the script: canvas setup + resize, input handlers, the game loop with delta time, the player entity. Do NOT define window.NVKGame in part 1 — part 2 defines it after the game state exists. A stubbed hook here stays stubbed.\n` +
+    `- Write the <head>, CSS, body HTML, and the FIRST HALF of the <script> — setup, input, loop, player — then STOP.\n` +
+    `- End part 1 with the exact line ${SPLIT_MARKER} on its own line and stop there. Do NOT write </script>, </body> or </html> in part 1.\n` +
+    `- Stop at the end of a COMPLETE statement — never in the middle of an if/for/switch block or an expression.\n` +
+    `- Write REAL code for everything part 1 contains — no placeholder comments ('// ...', 'TODO', 'rest of the code here'), no empty stub functions. If the slice does not fit, write less of the page, never a stub.\n` +
+    `- Keep part 1 under ${compact ? '70' : '100'} lines, minimal CSS, short names.\n` +
+    `- Declare every variable with let — never const. A const that is later reassigned throws at runtime.\n` +
+    `- Return ONLY the HTML code. No explanation, no markdown fences.`
+  );
+}
+
+export function buildGamePart2Prompt(request: string, part1Tail: string, declared?: { names: string[]; elementIds: string[] }): string {
+  const declaredNote =
+    declared && (declared.names.length > 0 || declared.elementIds.length > 0)
+      ? `\nAlready in part 1 — USE these, do NOT re-declare them:\n` +
+        (declared.names.length > 0 ? `- Variables/functions already declared: ${declared.names.join(', ')}\n` : '') +
+        (declared.elementIds.length > 0 ? `- Element ids already in the page: ${declared.elementIds.join(', ')} — only call getElementById on these ids\n` : '') +
+        `If you need a new variable, give it a name not in the list above.\n`
+      : '';
+  return (
+    `Continue PART 2 of the single-file HTML browser arcade game for this request: ${request}\n\n` +
+    `The end of part 1 was:\n${part1Tail}\n` +
+    declaredNote +
+    `\nRules:\n` +
+    `- Return ONLY the continuation, starting right after ${SPLIT_MARKER}: finish the <script>, then close </script>, </body> and </html>.\n` +
+    `- Do NOT repeat the doctype, <head>, CSS or body HTML from part 1, and do NOT repeat ${SPLIT_MARKER}.\n` +
+    `- Part 2 must contain: hazards/enemies with clear visual telegraphs before they strike;
+- At the end of part 2, define window.NVKGame = { state(), start(), toggleMute() } WIRED to the real game state — state() must return the live { score, lives, phase, over, muted }, start() must actually start/restart the game, toggleMute() must actually mute. The hook must actually play, never return empty values or stubs. a near-miss GRAZE bonus (skimming a hazard boosts the score multiplier and refills boost energy); a boost/overdrive that lets the player smash hazards for bonus points, with a short hit-stop freeze and screen shake on impact; escalating phases that cycle new hazard patterns every ~15 seconds; procedural Web Audio sound effects (pickup chimes that rise in pitch, graze shimmers, low shatter thumps) with the mute button working; collisions, scoring, game over with final score + high score saved on the device, and Play Again resetting cleanly.\n` +
+    `- Create the AudioContext ONCE inside start() as a local variable (const audio = new AudioContext()) and use that variable everywhere — never write this.audio or this.background inside an object literal (this is undefined there and the game throws on load).\n` +
+    `- Keep it compact: under 90 lines, short names. Plain JavaScript only.\n` +
+    `- Return ONLY the HTML code. No explanation, no markdown fences.`
+  );
+}
+
+/**
+ * Game-output validation. A split that produces a flat 2D board for a
+ * 3D chess request, or a canvas with no loop/audio/end state for an
+ * arcade request, is NOT a pass — it falls through to the normal
+ * generation path instead of being returned as a success.
+ */
+export function validateChessApp(html: string): { ok: boolean; errors: string[] } {
+  const errors: string[] = [];
+  if (!/three\.sandbox\/three\.module\.min\.js/.test(html) && !/from ['"]three['"]/.test(html)) {
+    errors.push('no local three.js import — the board must render in 3D, not 2D');
+  }
+  if (!/OrbitControls/.test(html)) errors.push('no OrbitControls — the 3D board cannot be inspected');
+  if (!/checkmate/i.test(html)) errors.push('no checkmate handling — the game cannot end correctly');
+  if (!/stalemate/i.test(html)) errors.push('no stalemate handling');
+  if (!/minimax|aiMove|computerMove|bestMove/i.test(html)) errors.push('no AI opponent — the game must play against the AI');
+  if (!/window\.NVKChess/.test(html)) errors.push('no window.NVKChess hook — the game is not testable by automation');
+  return { ok: errors.length === 0, errors };
+}
+
+export function validateGameApp(html: string): { ok: boolean; errors: string[] } {
+  const errors: string[] = [];
+  if (!/<canvas/i.test(html)) errors.push('no canvas — the game has no playfield');
+  if (!/requestAnimationFrame/.test(html)) errors.push('no game loop (requestAnimationFrame)');
+  if (!/AudioContext|webkitAudioContext/.test(html)) errors.push('no procedural audio (Web Audio)');
+  if (!/mute/i.test(html)) errors.push('no mute control');
+  if (!/game over|gameover|you lose|you lost|game finished|final score|play again/i.test(html)) errors.push('no game-over end state');
+  if (!/window\.NVKGame/.test(html)) errors.push('no window.NVKGame hook');
+  return { ok: errors.length === 0, errors };
 }
 
 /**
@@ -334,23 +542,39 @@ export function assembleSplitParts(part1: string, part2: string): string | null 
  * the common split failure, and a shorter part 1 fits. Returns
  * { ok, html } or { ok: false, error }.
  */
+export interface SplitPrompts {
+  part1: (request: string, compact: boolean) => string;
+  part2: (request: string, tail: string, declared?: { names: string[]; elementIds: string[] }) => string;
+}
+
 export async function trySplitGenerate(
   request: string,
   fetchImpl: FetchFn,
   timeoutMs: number = GATEWAY_TIMEOUT_MS,
+  prompts: SplitPrompts = { part1: buildPart1Prompt, part2: buildPart2Prompt },
 ): Promise<{ ok: true; html: string; tier?: string; model?: string } | { ok: false; error: string }> {
   const debug = typeof process !== 'undefined' && process.env?.NVK_BUILD_DEBUG === '1';
   for (const compact of [false, true]) {
     try {
-      const part1 = await callCodexaText(buildPart1Prompt(request, compact), fetchImpl, timeoutMs);
+      const part1 = await callCodexaText(prompts.part1(request, compact), fetchImpl, timeoutMs);
       const part1Text = extractHtml(part1.text) ?? part1.text.trim();
       if (!part1Text.includes('<!DOCTYPE html>') && !part1Text.toLowerCase().includes('<!doctype html>')) {
         if (debug) console.error(`[split] part 1 (compact=${compact}) contained no HTML; reply head: ${part1.text.slice(0, 120)}`);
         continue;
       }
+      // Round 5: part 1 MUST end at the marker. The live chess run
+      // showed the model ignoring the stop instruction and writing a
+      // COMPLETE file (with a "// ..." stub for the script) — calling
+      // part 2 after that appends a continuation after </html> and
+      // assembles garbage. A marker-less part 1 is a failed attempt:
+      // skip part 2 (saves a call) and retry compact.
+      if (!part1Text.includes(SPLIT_MARKER)) {
+        if (debug) console.error(`[split] part 1 (compact=${compact}) ignored the stop marker — wrote a complete file instead; retrying compact`);
+        continue;
+      }
       const tail = part1Text.slice(-500);
       const declared = declaredInPart1(part1Text);
-      const part2 = await callCodexaText(buildPart2Prompt(request, tail, declared), fetchImpl, timeoutMs);
+      const part2 = await callCodexaText(prompts.part2(request, tail, declared), fetchImpl, timeoutMs);
       const assembled = assembleSplitParts(part1Text, part2.text);
       if (!assembled) {
         if (debug) console.error(`[split] assembly produced nothing (compact=${compact})`);
@@ -394,44 +618,93 @@ async function tryGenerate(
     const msg = String((e as Error)?.message || e);
     if (msg.includes('no HTML file')) return { error: 'the reply contained no HTML file' };
     if (msg.startsWith('TRUNCATED')) return { error: 'the reply was cut off before </html>', truncated: true };
-    throw e;
+    // Round 5: every other failure (timeout, transport) is a failed
+    // ATTEMPT, not a raw throw — the caller turns it into the repair
+    // retry and then an honest APP_GENERATION_FAILED. Before this,
+    // a gateway timeout escaped buildApp as a raw error and the user
+    // got no retry and no honest failure.
+    return { error: msg };
   }
 }
 
 /**
- * Build an app for the prompt. Template first (offline, verified);
- * the CODEXA gateway for anything no template covers, with strict
- * validation and one repair retry. Throws an honest error on failure
- * — never a placeholder, never a fake success.
+ * Build an app for the prompt. Round 5 (Dec 8, 2026 — NvK):
+ * GENERATION, not templates. When cloud generation is on, every
+ * request goes through the gateway — a template never satisfies a
+ * prompt the model is supposed to prove it can build (chess, Aether
+ * Drift, the 50-prompt suite). Templates are the OFFLINE fallback
+ * only (cloud off). Games split first (two bounded calls with
+ * game-aware prompts); everything else tries a single call, then the
+ * split path on truncation, then one repair retry. Throws an honest
+ * error on failure — never a placeholder, never a fake success.
  */
 export async function buildApp(prompt: string, opts: BuildAppOptions = {}): Promise<BuiltApp> {
   const request = (prompt || '').trim();
   if (!request) throw new Error('APP_BUILD_EMPTY: no request was given — say what app to build.');
   const id = `app-${Date.now()}`;
 
-  const template = detectTemplate(request);
-  if (template) {
-    const title = template.title;
-    return {
-      id,
-      title,
-      html: template.html.replaceAll('{{TITLE}}', escapeHtml(title)),
-      engine: 'verified-template',
-      engineLabel: 'Verified template — runs fully offline',
-      templateId: template.id,
-      features: template.features,
-    };
-  }
-
   const cloudOn = opts.cloudEnabled ?? readCloudEnabled();
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const timeoutMs = opts.timeoutMs ?? BUILD_GATEWAY_TIMEOUT_MS;
+
   if (!cloudOn) {
+    const template = detectTemplate(request);
+    if (template) {
+      const title = template.title;
+      return {
+        id,
+        title,
+        html: template.html.replaceAll('{{TITLE}}', escapeHtml(title)),
+        engine: 'verified-template',
+        engineLabel: 'Verified template — runs fully offline',
+        templateId: template.id,
+        features: template.features,
+      };
+    }
     throw new Error(
       'APP_BUILD_NO_TEMPLATE: no verified template matches this request and cloud generation is off. ' +
-        'Turn cloud generation on in the App Preview panel, or ask for a chess game, a todo tracker, a calculator, a pomodoro timer, or a 3D particle field.',
+        'Turn cloud generation on in the App Preview panel, or ask for a todo tracker, a calculator, a pomodoro timer, or a 3D particle field.',
     );
   }
-  const fetchImpl = opts.fetchImpl ?? fetch;
-  const timeoutMs = opts.timeoutMs ?? GATEWAY_TIMEOUT_MS;
+
+  // Games split first. A full game cannot fit one 4096-token gateway
+  // call — the Dec 8 live chess attempts truncated mid-file every
+  // time — so a game request goes straight to the two-part path with
+  // game-aware prompts (rendering first, rules/AI or mechanics
+  // second). The split output must pass BOTH the generic HTML
+  // validation AND the game validation (3D + AI for chess; loop +
+  // audio + end state for arcade); anything less falls through to
+  // the normal single attempt + repair retry below instead of being
+  // returned as a success.
+  if (isGameRequest(request)) {
+    const chess = isChessRequest(request);
+    const split = await trySplitGenerate(request, fetchImpl, timeoutMs, {
+      part1: chess ? buildChessPart1Prompt : buildGamePart1Prompt,
+      part2: chess ? buildChessPart2Prompt : buildGamePart2Prompt,
+    });
+    if (split.ok) {
+      const gameCheck = chess ? validateChessApp(split.html) : validateGameApp(split.html);
+      const htmlCheck = validateAppHtml(split.html);
+      if (gameCheck.ok && htmlCheck.ok) {
+        return {
+          id,
+          title: titleFromPrompt(request, 'Game'),
+          html: split.html,
+          engine: 'codexa-gateway',
+          engineLabel: 'CODEXA cloud gateway (free tier)',
+          templateId: null,
+          features: [
+            'Single-file HTML app',
+            'Validated: parses, complete, no external scripts',
+            chess ? '3D holographic board (local three.js) + AI opponent' : 'Playable arcade game — HUD, boost, phases, procedural audio',
+            'Built in two parts (split output — gateway truncation)',
+          ],
+          tier: split.tier,
+          model: split.model,
+        };
+      }
+    }
+  }
 
   // Attempt 1 — a content failure here is a failed attempt, not a
   // transport failure: it goes into the repair retry below.
@@ -440,6 +713,19 @@ export async function buildApp(prompt: string, opts: BuildAppOptions = {}): Prom
     'error' in gen
       ? { ok: false, errors: [gen.error] }
       : validateAppHtml(gen.html);
+  // Round 5: a game request must ALSO pass game validation on the
+  // single-attempt path. The live Aether Drift run returned a
+  // valid-HTML toy (no NVKGame, no audio, no end state, const bugs)
+  // as a "success" because only validateAppHtml gated this path.
+  // A game that fails its own validation is a failed attempt — it
+  // goes to the repair retry with the missing pieces named, never
+  // out the door as a success.
+  const isGame = isGameRequest(request);
+  const gameCheckFor = (html: string): { ok: boolean; errors: string[] } =>
+    !isGame ? { ok: true, errors: [] } : isChessRequest(request) ? validateChessApp(html) : validateGameApp(html);
+  let gameCheck =
+    'error' in gen ? { ok: false, errors: [gen.error] } : gameCheckFor(gen.html);
+  const failed = () => !check.ok || !gameCheck.ok;
   // #40: a truncated first attempt goes to SPLIT generation before the
   // generic repair retry. The file died on output length — two bounded
   // calls (part 1 to the marker, part 2 to </html>) fit where one long
@@ -454,10 +740,11 @@ export async function buildApp(prompt: string, opts: BuildAppOptions = {}): Prom
     if (split.ok) {
       gen = { html: split.html, tier: split.tier, model: split.model };
       check = validateAppHtml(gen.html);
+      gameCheck = gameCheckFor(gen.html);
       usedSplit = true;
     }
   }
-  if (!check.ok) {
+  if (failed()) {
     // Attempt 2 — one repair retry, with the concrete failures fed back.
     // A truncated first attempt gets different instructions: the model
     // must write the file SHORTER, not just fix it — the first file
@@ -465,28 +752,40 @@ export async function buildApp(prompt: string, opts: BuildAppOptions = {}): Prom
     // Live Dec 8: a model put `import` statements in a CLASSIC
     // <script> (invalid JS) — the repair must say so explicitly, or
     // the retry repeats the same error.
+    // Round 5: a game that failed game validation gets its missing
+    // pieces named in the repair, or the retry ships another toy.
     const importError = check.errors.some((e) => e.includes('import statement') || e.includes('export'));
+    const allErrors = [...check.errors, ...gameCheck.errors];
+    const gameRepairNote =
+      !gameCheck.ok && isGame
+        ? isChessRequest(request)
+          ? `\n- This is a 3D holographic chess game: the board MUST render in 3D with the local three.js import map, pieces as 3D objects, an AI opponent (minimax) that plays Black, and full rules (checkmate, stalemate, castling, en passant, promotion). Expose window.NVKChess = { move(from,to), legalMoves(), status(), board(), turn() }. Do NOT shorten by dropping the import map, the AI, or the rules — shorten the CSS and the piece-drawing code instead.`
+          : `\n- This is a PLAYABLE arcade game, not a demo: canvas game loop (requestAnimationFrame), player controls (mouse/touch + keys + boost), hazards, scoring, procedural Web Audio with a working mute button, a real game-over state with high score and Play Again. Expose window.NVKGame = { state(), start(), toggleMute() }. Do NOT shorten by dropping the loop, the audio, or the end state — shorten the CSS and the hazard-drawing code instead.`
+        : '';
     const repairPrompt =
       'error' in gen && gen.truncated
-        ? `Your last reply was cut off before </html> — the file was incomplete. Write the COMPLETE file again, SHORTER: under 120 lines, minimal CSS, short names, all logic in one small script. It must start with <!DOCTYPE html> and end with </html>. Request: ${request}`
-        : `Your previous file failed these checks:\n- ${check.errors.join('\n- ')}\n\n` +
+        ? `Your last reply was cut off before </html> — the file was incomplete. Write the COMPLETE file again, SHORTER: under 120 lines, minimal CSS, short names, all logic in one small script. It must start with <!DOCTYPE html> and end with </html>. Request: ${request}` + gameRepairNote
+        : `Your previous file failed these checks:\n- ${allErrors.join('\n- ')}\n\n` +
           `Return the COMPLETE fixed file for this request: ${request}\n` +
           `Same rules: one self-contained HTML file, inline CSS/JS only, complete, no explanation.` +
-          (importError ? `\n- Do NOT use import/export statements inside a plain <script> tag — that is invalid JavaScript. Either write plain JavaScript with no imports, or put the code in <script type="module">.` : '');
+          `Use let for every variable — never const (a reassigned const throws at runtime).` +
+          (importError ? `\n- Do NOT use import/export statements inside a plain <script> tag — that is invalid JavaScript. Either write plain JavaScript with no imports, or put the code in <script type="module">.` : '') +
+          gameRepairNote;
     const gen2 = await tryGenerate(repairPrompt, fetchImpl, timeoutMs);
     if ('error' in gen2) {
       throw new Error(
         `APP_GENERATION_FAILED: the cloud model could not produce a valid app for "${titleFromPrompt(request, request)}" ` +
-          `after 2 attempts — ${gen2.error}. Try a simpler request, or ask for a chess game, a todo tracker, a calculator, a pomodoro timer, or a 3D particle field.`,
+          `after 2 attempts — ${gen2.error}. Try a simpler request, or ask for a todo tracker, a calculator, a pomodoro timer, or a 3D particle field (offline templates).`,
       );
     }
     gen = gen2;
     check = validateAppHtml(gen.html);
+    gameCheck = gameCheckFor(gen.html);
   }
-  if (!check.ok) {
+  if (!check.ok || !gameCheck.ok) {
     throw new Error(
       `APP_GENERATION_FAILED: the cloud model could not produce a valid app for "${titleFromPrompt(request, request)}" ` +
-        `after 2 attempts — ${check.errors.join('; ')}. Try a simpler request, or ask for a chess game, a todo tracker, a calculator, a pomodoro timer, or a 3D particle field.`,
+        `after 2 attempts — ${[...check.errors, ...gameCheck.errors].join('; ')}. Try a simpler request, or ask for a todo tracker, a calculator, a pomodoro timer, or a 3D particle field (offline templates).`,
     );
   }
   // Narrowing guard for the type checker: reaching here means the

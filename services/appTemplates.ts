@@ -4,30 +4,35 @@
  * WHY TEMPLATES EXIST — measured, not assumed. The recommended engine
  * (CODEXA's free Workers AI gateway, /ai/generate) was tested live on
  * Dec 8 for a full chess game: a verbose prompt hit the gateway's
- * 4096-token cap and truncated mid-file (no </html>, no checkmate
+ * token budget and truncated mid-file (no </html>, no checkmate
  * logic); a compact prompt hit the same cap and truncated; a two-part
  * "continue from a marker" attempt produced invalid code (PHP tags in
- * a static HTML file) and ignored the marker. The 8B gateway model
- * cannot reliably emit a complete, rules-correct chess game in the
- * budget the endpoint allows. So the builder is a hybrid:
+ * a static HTML file) and ignored the marker. Round 5 found the real
+ * cause: the OS never sent max_tokens, so the gateway silently gave
+ * 512 tokens per call (~1,500 chars) — the "cap" was a default, not
+ * a model limit. The builder now requests the full 4096-token cap
+ * (GATEWAY_MAX_TOKENS in appBuilder.ts) and games split first, so a
+ * complete rules-correct chess game fits the budget the endpoint
+ * allows.
  *
- *  - KNOWN ARCHETYPES (this file): hand-written, tested single-file
- *    apps. They always work, and the UI labels them "Verified template"
- *    so nobody mistakes them for model output.
- *  - NOVEL PROMPTS: the gateway generates a compact single-file app
- *    (see appBuilder.ts), validated (JS must parse, no external
- *    scripts, must be complete) with one repair retry, or an honest
- *    failure. Small apps fit the 4096-token budget; large ones do not,
- *    and the builder says so instead of shipping a broken half-app.
+ * Dec 8, 17:00 PT (NvK correction): "Chess is not supposed to be a
+ * pre-made game, it is supposed to prove it can make it." The chess
+ * template was REMOVED in round 5 — a chess request must GENERATE
+ * through the gateway split path, never serve canned code. The same
+ * rule covers every game/app prompt in the 50-prompt acceptance
+ * suite (research_notes/os-builder-50-game-app-tests-2026-12-08.md).
+ * The remaining templates (todo, calculator, pomodoro, 3D viz) are
+ * the OFFLINE FALLBACK only: they serve ONLY when cloud generation
+ * is off. When cloud is on, every request generates — see
+ * buildApp in appBuilder.ts. A template is real, working,
+ * deployable code — the same as any project scaffold. What it is NOT
+ * is a model generation: the panel says which engine produced each
+ * app.
  *
- * Dec 8 (later): the pomodoro timer joined the templates for the same
+ * Dec 8 (earlier): the pomodoro timer joined the templates for the same
  * measured reason — the live gateway truncated a pomodoro app mid-file
  * in 2 of 5 live runs even after the compact-prompt + short-retry
- * repair, so a focus timer now builds offline every time.
- *
- * A template is real, working, deployable code — the same as any
- * project scaffold. What it is NOT is a model generation: the panel
- * says which engine produced each app.
+ * repair, so a focus timer now builds offline every time cloud is off.
  */
 
 export interface AppTemplate {
@@ -177,198 +182,6 @@ IMPORTMAP_3D + '\n' +
 'window.NVK3D={tick:tick,setParam:setParam,state:function(){return {twist:state.twist,detail:state.detail,speed:state.speed};}};\n' +
 '</script></body></html>\n';
 
-/**
- * Full-rules chess. Single file, no dependencies. State is a 64-array
- * (index 0 = a8). Exposes window.NVKChess = { move, legalMoves, status,
- * board } as a test/debug hook — harmless in production, lets automated
- * tests play real games (Fool's mate, castling, en passant, promotion).
- */
-export const CHESS_HTML = '<!DOCTYPE html>\n' +
-'<html lang="en">\n' +
-'<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">\n' +
-'<title>{{TITLE}}</title>\n' +
-'<style>\n' +
-'body{font-family:system-ui,sans-serif;background:#181410;color:#f5efe6;margin:0;padding:16px;text-align:center}\n' +
-'h1{font-size:20px;margin:8px 0}\n' +
-'#board{display:grid;grid-template-columns:repeat(8,44px);grid-template-rows:repeat(8,44px);gap:0;margin:12px auto;width:352px;border:4px solid #5b4636;border-radius:4px}\n' +
-'.sq{display:flex;align-items:center;justify-content:center;font-size:30px;cursor:pointer;position:relative;user-select:none}\n' +
-'.l{background:#f0d9b5;color:#111}.d{background:#b58863;color:#111}\n' +
-'.sel{outline:3px solid #f5c542;outline-offset:-3px}\n' +
-'.tgt::after{content:"";position:absolute;width:14px;height:14px;border-radius:50%;background:rgba(20,120,60,.75)}\n' +
-'.last{background:#cdd26a !important}\n' +
-'.cap{color:#b91c1c}\n' +
-'#status{font-size:16px;font-weight:600;min-height:22px}\n' +
-'.row{display:flex;gap:16px;justify-content:center;flex-wrap:wrap;margin-top:10px}\n' +
-'.box{background:#241d17;border:1px solid #5b4636;border-radius:8px;padding:8px 12px;min-width:140px;text-align:left}\n' +
-'.box h3{margin:0 0 6px;font-size:13px;color:#f5c542}\n' +
-'.box div{font-size:14px}\n' +
-'#hist{max-height:120px;overflow-y:auto}\n' +
-'button{background:#f5c542;border:0;border-radius:6px;padding:8px 14px;font-weight:700;cursor:pointer;margin:4px}\n' +
-'#promo{display:none;margin:10px auto;padding:8px;background:#241d17;border:1px solid #f5c542;border-radius:8px;width:280px}\n' +
-'#promo button{font-size:22px;padding:6px 12px}\n' +
-'</style></head>\n' +
-'<body>\n' +
-'<h1>{{TITLE}}</h1>\n' +
-'<div id="status">White to move</div>\n' +
-'<div id="board"></div>\n' +
-'<div id="promo"><div>Promote pawn to:</div>' +
-'<button data-p="Q">\u2655</button><button data-p="R">\u2656</button>' +
-'<button data-p="B">\u2657</button><button data-p="N">\u2658</button></div>\n' +
-'<div><button id="newBtn">New Game</button><button id="flipBtn">Flip Board</button></div>\n' +
-'<div class="row"><div class="box"><h3>Captured by White</h3><div id="capW"></div></div>' +
-'<div class="box"><h3>Captured by Black</h3><div id="capB"></div></div>' +
-'<div class="box"><h3>Moves</h3><div id="hist"></div></div></div>\n' +
-'<script>\n' +
-'var PIECES={P:"\\u2659",N:"\\u2658",B:"\\u2657",R:"\\u2656",Q:"\\u2655",K:"\\u2654",p:"\\u265F",n:"\\u265E",b:"\\u265D",r:"\\u265C",q:"\\u265B",k:"\\u265A"};\n' +
-'var FILES="abcdefgh";\n' +
-'function startBoard(){return [\"r\",\"n\",\"b\",\"q\",\"k\",\"b\",\"n\",\"r\",\"p\",\"p\",\"p\",\"p\",\"p\",\"p\",\"p\",\"p\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"P\",\"P\",\"P\",\"P\",\"P\",\"P\",\"P\",\"P\",\"R\",\"N\",\"B\",\"Q\",\"K\",\"B\",\"N\",\"R\"];}\n' +
-'var S;\n' +
-'function reset(){S={b:startBoard(),turn:"w",castle:{K:true,Q:true,k:true,q:true},ep:-1,half:0,full:1,hist:[],capW:[],capB:[],over:null,flipped:false};render();}\n' +
-'function col(p){return p?(p===p.toUpperCase()?"w":"b"):null;}\n' +
-'function rc(i){return [Math.floor(i/8),i%8];}\n' +
-'function sq(r,c){return FILES[c]+(8-r);}\n' +
-'function inB(r,c){return r>=0&&r<8&&c>=0&&c<8;}\n' +
-'function kingSq(b,color){var k=color==="w"?"K":"k";for(var i=0;i<64;i++)if(b[i]===k)return i;return -1;}\n' +
-'function attacked(b,s,by){\n' +
-'  var r=rc(s)[0],c=rc(s)[1];\n' +
-'  var dir=by==="w"?1:-1;\n' +
-'  var pr=r+dir;\n' +
-'  if(inB(pr,c-1)&&b[pr*8+c-1]===(by==="w"?"P":"p"))return true;\n' +
-'  if(inB(pr,c+1)&&b[pr*8+c+1]===(by==="w"?"P":"p"))return true;\n' +
-'  var kn=[[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]];\n' +
-'  for(var i=0;i<8;i++){var nr=r+kn[i][0],nc=c+kn[i][1];if(inB(nr,nc)&&b[nr*8+nc]===(by==="w"?"N":"n"))return true;}\n' +
-'  var kg=[[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]];\n' +
-'  for(var j=0;j<8;j++){var kr=r+kg[j][0],kc=c+kg[j][1];if(inB(kr,kc)&&b[kr*8+kc]===(by==="w"?"K":"k"))return true;}\n' +
-'  var sl=[[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[-1,1],[1,-1],[1,1]];\n' +
-'  for(var d=0;d<8;d++){var dr=sl[d][0],dc=sl[d][1];var nr2=r+dr,nc2=c+dc;\n' +
-'    while(inB(nr2,nc2)){var p=b[nr2*8+nc2];\n' +
-'      if(p){var up=p.toUpperCase();var want=(d<4)?(up==="R"||up==="Q"):(up==="B"||up==="Q");\n' +
-'        if(col(p)===by&&want)return true;break;}\n' +
-'      nr2+=dr;nc2+=dc;}}\n' +
-'  return false;\n' +
-'}\n' +
-'function pseudo(b,from,st){\n' +
-'  var p=b[from];if(!p)return [];var color=col(p);var r=rc(from)[0],c=rc(from)[1];var out=[];var up=p.toUpperCase();\n' +
-'  function add(to,flags){out.push({from:from,to:to,flags:flags||{}});}\n' +
-'  function slide(drs){for(var d=0;d<drs.length;d++){var nr=r+drs[d][0],nc=c+drs[d][1];while(inB(nr,nc)){var t=b[nr*8+nc];if(!t){add(nr*8+nc);}else{if(col(t)!==color)add(nr*8+nc,{cap:true});break;}nr+=drs[d][0];nc+=drs[d][1];}}}\n' +
-'  if(up==="P"){\n' +
-'    var dir=color==="w"?-1:1;var startRow=color==="w"?6:1;var lastRow=color==="w"?0:7;\n' +
-'    var one=r+dir;\n' +
-'    if(inB(one,c)&&!b[one*8+c]){add(one*8+c,one===lastRow?{promo:true}:{});\n' +
-'      var two=r+2*dir;if(r===startRow&&!b[two*8+c])add(two*8+c,{dbl:true});}\n' +
-'    var caps=[c-1,c+1];\n' +
-'    for(var k=0;k<2;k++){var cc=caps[k];if(!inB(one,cc))continue;var t2=b[one*8+cc];\n' +
-'      if(t2&&col(t2)!==color)add(one*8+cc,one===lastRow?{cap:true,promo:true}:{cap:true});\n' +
-'      else if(one*8+cc===st.ep)add(one*8+cc,{cap:true,ep:true});}\n' +
-'  } else if(up==="N"){\n' +
-'    var kn=[[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]];\n' +
-'    for(var i=0;i<8;i++){var nr=r+kn[i][0],nc=c+kn[i][1];if(!inB(nr,nc))continue;var t=b[nr*8+nc];if(!t)add(nr*8+nc);else if(col(t)!==color)add(nr*8+nc,{cap:true});}\n' +
-'  } else if(up==="B"){slide([[-1,-1],[-1,1],[1,-1],[1,1]]);}\n' +
-'  else if(up==="R"){slide([[-1,0],[1,0],[0,-1],[0,1]]);}\n' +
-'  else if(up==="Q"){slide([[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[-1,1],[1,-1],[1,1]]);}\n' +
-'  else if(up==="K"){\n' +
-'    var kg=[[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]];\n' +
-'    for(var j=0;j<8;j++){var nr=r+kg[j][0],nc=c+kg[j][1];if(!inB(nr,nc))continue;var t=b[nr*8+nc];if(!t)add(nr*8+nc);else if(col(t)!==color)add(nr*8+nc,{cap:true});}\n' +
-'    var home=color==="w"?60:4;var opp=color==="w"?"b":"w";\n' +
-'    if(from===home&&!attacked(b,home,opp)){\n' +
-'      var cr=color==="w"?"K":"k",qr=color==="w"?"Q":"q";\n' +
-'      if(st.castle[cr]&&!b[home+1]&&!b[home+2]&&b[home+3]===(color==="w"?"R":"r")&&!attacked(b,home+1,opp)&&!attacked(b,home+2,opp))add(home+2,{castle:"K"});\n' +
-'      if(st.castle[qr]&&!b[home-1]&&!b[home-2]&&!b[home-3]&&b[home-4]===(color==="w"?"R":"r")&&!attacked(b,home-1,opp)&&!attacked(b,home-2,opp))add(home-2,{castle:"Q"});\n' +
-'    }\n' +
-'  }\n' +
-'  return out;\n' +
-'}\n' +
-'function doMove(b,m,st,promo){\n' +
-'  var mover=b[m.from];var color=col(mover);var promoPiece=promo||"Q";var nb=b.slice();var nst={castle:{K:st.castle.K,Q:st.castle.Q,k:st.castle.k,q:st.castle.q},ep:-1,half:st.half+1};\n' +
-'  var captured=nb[m.to]||null;\n' +
-'  if(m.flags.ep){var capSq=m.to+(color==="w"?8:-8);captured=nb[capSq];nb[capSq]="";}\n' +
-'  nb[m.to]=m.flags.promo?(color==="w"?promoPiece.toUpperCase():promoPiece.toLowerCase()):mover;\n' +
-'  nb[m.from]="";\n' +
-'  if(m.flags.castle==="K"){nb[m.from+1]=nb[m.from+3];nb[m.from+3]="";}\n' +
-'  if(m.flags.castle==="Q"){nb[m.from-1]=nb[m.from-4];nb[m.from-4]="";}\n' +
-'  if(mover.toUpperCase()==="P"){nst.half=0;if(m.flags.dbl)nst.ep=(m.from+m.to)/2;}\n' +
-'  if(captured)nst.half=0;\n' +
-'  if(mover==="K"){nst.castle.K=false;nst.castle.Q=false;}\n' +
-'  if(mover==="k"){nst.castle.k=false;nst.castle.q=false;}\n' +
-'  if(mover==="R"&&m.from===56)nst.castle.Q=false;\n' +
-'  if(mover==="R"&&m.from===63)nst.castle.K=false;\n' +
-'  if(mover==="r"&&m.from===0)nst.castle.q=false;\n' +
-'  if(mover==="r"&&m.from===7)nst.castle.k=false;\n' +
-'  if(captured==="R"&&m.to===56)nst.castle.Q=false;\n' +
-'  if(captured==="R"&&m.to===63)nst.castle.K=false;\n' +
-'  if(captured==="r"&&m.to===0)nst.castle.q=false;\n' +
-'  if(captured==="r"&&m.to===7)nst.castle.k=false;\n' +
-'  return {b:nb,st:nst,captured:captured};\n' +
-'}\n' +
-'function legal(b,from,st){return pseudo(b,from,st).filter(function(m){var r=doMove(b,m,st);return !attacked(r.b,kingSq(r.b,col(b[from])),col(b[from])==="w"?"b":"w");});}\n' +
-'function allLegal(b,color,st){var out=[];for(var i=0;i<64;i++)if(col(b[i])===color){var ms=legal(b,i,st);for(var j=0;j<ms.length;j++)out.push(ms[j]);}return out;}\n' +
-'function inCheck(b,color){return attacked(b,kingSq(b,color),color==="w"?"b":"w");}\n' +
-'function insufficient(b){var others=[];for(var i=0;i<64;i++){var p=b[i];if(p&&p.toUpperCase()!=="K")others.push(p);}if(others.length===0)return true;if(others.length===1&&(others[0].toUpperCase()==="B"||others[0].toUpperCase()==="N"))return true;return false;}\n' +
-'function gameStatus(){\n' +
-'  var ms=allLegal(S.b,S.turn,S);\n' +
-'  if(ms.length===0){if(inCheck(S.b,S.turn))return (S.turn==="w"?"Black":"White")+" wins by checkmate";return "Draw by stalemate";}\n' +
-'  if(insufficient(S.b))return "Draw — insufficient material";\n' +
-'  if(S.half>=100)return "Draw — fifty moves";\n' +
-'  return (S.turn==="w"?"White":"Black")+" to move"+(inCheck(S.b,S.turn)?" — check!":"");\n' +
-'}\n' +
-'function san(m,piece,promoPiece){\n' +
-'  var s="";var up=piece.toUpperCase();\n' +
-'  if(m.flags.castle==="K")s="O-O";else if(m.flags.castle==="Q")s="O-O-O";\n' +
-'  else{if(up!=="P")s+=up;if(m.flags.cap){if(up==="P")s+=FILES[rc(m.from)[1]];s+="x";}s+=sq(rc(m.to)[0],rc(m.to)[1]);if(m.flags.promo)s+="="+(promoPiece||"Q");}\n' +
-'  var r=doMove(S.b,m,S,promoPiece||"Q");var opp=S.turn==="w"?"b":"w";\n' +
-'  if(allLegal(r.b,opp,r.st).length===0&&inCheck(r.b,opp))s+="#";else if(inCheck(r.b,opp))s+="+";\n' +
-'  return s;\n' +
-'}\n' +
-'var sel=-1,targets=[],pending=null,lastMove=null;\n' +
-'function render(){\n' +
-'  var board=document.getElementById("board");\n' +
-'  if(!board.children.length){for(var i=0;i<64;i++){var d=document.createElement("div");d.className="sq";d.id="sq"+i;d.addEventListener("click",onSquare);board.appendChild(d);}}\n' +
-'  for(var i=0;i<64;i++){var di=S.flipped?63-i:i;var p=S.b[di];var el=board.children[i];\n' +
-'    var r=rc(di)[0],c=rc(di)[1];el.className="sq "+(((r+c)%2===0)?"l":"d");\n' +
-'    el.textContent=p?PIECES[p]:"";\n' +
-'    if(di===sel)el.classList.add("sel");\n' +
-'    if(lastMove&&(di===lastMove.from||di===lastMove.to))el.classList.add("last");\n' +
-'    for(var t=0;t<targets.length;t++)if(targets[t].to===di)el.classList.add("tgt");}\n' +
-'  document.getElementById("status").textContent=S.over||gameStatus();\n' +
-'  document.getElementById("capW").textContent=S.capW.map(function(p){return PIECES[p];}).join(" ")+" ";\n' +
-'  document.getElementById("capB").textContent=S.capB.map(function(p){return PIECES[p];}).join(" ")+" ";\n' +
-'  var h="";for(var m=0;m<S.hist.length;m+=2){h+=((m/2)+1)+". "+S.hist[m]+" "+(S.hist[m+1]||"")+"  ";}\n' +
-'  document.getElementById("hist").textContent=h;\n' +
-'}\n' +
-'function onSquare(e){\n' +
-'  if(S.over)return;\n' +
-'  var di=parseInt(e.currentTarget.id.slice(2),10);var idx=S.flipped?63-di:di;\n' +
-'  if(pending)return;\n' +
-'  for(var t=0;t<targets.length;t++){if(targets[t].to===idx){tryMove(targets[t]);return;}}\n' +
-'  var p=S.b[idx];\n' +
-'  if(p&&col(p)===S.turn){sel=idx;targets=legal(S.b,idx,S);}else{sel=-1;targets=[];}\n' +
-'  render();\n' +
-'}\n' +
-'function tryMove(m){\n' +
-'  if(m.flags.promo){pending=m;document.getElementById("promo").style.display="block";return;}\n' +
-'  finishMove(m,"Q");\n' +
-'}\n' +
-'function finishMove(m,promoPiece){\n' +
-'  var piece=S.b[m.from];\n' +
-'  var s=san(m,piece,promoPiece);\n' +
-'  var r=doMove(S.b,m,S,promoPiece);\n' +
-'  if(r.captured){if(S.turn==="w")S.capW.push(r.captured);else S.capB.push(r.captured);}\n' +
-'  S.b=r.b;S.castle=r.st.castle;S.ep=r.st.ep;S.half=r.st.half;S.full+=S.turn==="b"?1:0;\n' +
-'  S.turn=S.turn==="w"?"b":"w";S.hist.push(s);lastMove={from:m.from,to:m.to};\n' +
-'  sel=-1;targets=[];pending=null;document.getElementById("promo").style.display="none";\n' +
-'  var st=gameStatus();\n' +
-'  if(st.indexOf("wins by checkmate")>=0||st.indexOf("Draw")===0)S.over=st;\n' +
-'  render();\n' +
-'}\n' +
-'document.getElementById("newBtn").addEventListener("click",function(){sel=-1;targets=[];pending=null;lastMove=null;reset();});\n' +
-'document.getElementById("flipBtn").addEventListener("click",function(){S.flipped=!S.flipped;render();});\n' +
-'document.querySelectorAll("#promo button").forEach(function(b){b.addEventListener("click",function(){if(pending)finishMove(pending,b.getAttribute("data-p"));});});\n' +
-'reset();\n' +
-'window.NVKChess={move:function(from,to,piece){var ms=allLegal(S.b,S.turn,S);for(var i=0;i<ms.length;i++){if(ms[i].from===from&&ms[i].to===to){finishMove(ms[i],piece||"Q");return true;}}return false;},legalMoves:function(){return allLegal(S.b,S.turn,S);},status:function(){return S.over||gameStatus();},board:function(){return S.b.slice();},turn:function(){return S.turn;},load:function(b,turn){var nb=[];for(var i=0;i<64;i++)nb.push(b[i]||"");S.b=nb;S.turn=turn||"w";S.castle={K:true,Q:true,k:true,q:true};S.ep=-1;S.half=0;S.hist=[];S.capW=[];S.capB=[];S.over=null;sel=-1;targets=[];pending=null;lastMove=null;render();}};\n' +
-'</script>\n' +
-'</body></html>\n';
-
-/** Simple todo tracker — localStorage persistence, add/toggle/delete, filter. */
 export const TODO_HTML = '<!DOCTYPE html>\n' +
 '<html lang="en">\n' +
 '<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">\n' +
@@ -442,14 +255,6 @@ export const CALCULATOR_HTML = '<!DOCTYPE html>\n' +
 '</script></body></html>\n';
 
 export const APP_TEMPLATES: AppTemplate[] = [
-  {
-    id: 'chess',
-    keywords: ['chess', 'chess game', 'play chess'],
-    title: 'Chess',
-    description: 'A complete, playable chess game — full rules, check, checkmate, stalemate, castling, en passant, promotion.',
-    features: ['Full legal-move rules', 'Check / checkmate / stalemate', 'Castling, en passant, promotion', 'Move history + captured pieces', 'Flip board, new game'],
-    html: CHESS_HTML,
-  },
   {
     id: 'todo',
     keywords: ['todo', 'to-do', 'task list', 'tasks', 'track my', 'daily todos', 'checklist'],

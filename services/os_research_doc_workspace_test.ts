@@ -22,12 +22,14 @@
  *      TaskEngine — real runs were invisible there too.
  *
  * This test proves the fixed chain end to end (no network: stubbed
- * search + stubbed gateway for research, offline chess template for
- * the runtime): research writes a document -> it reads back by id ->
- * it appears in the store listing (the File System merge source) ->
- * the runtime records the run in the TaskEngine -> and the source
- * markers for every seam (command layer -> App -> workspace -> file
- * system) are present in the shipped code.
+ * search + stubbed gateway for research, stubbed gateway for the
+ * runtime build too — round 5 removed the offline chess template, so
+ * the runtime build below goes through the gateway with a mocked
+ * fetch, never the network): research writes a document -> it reads
+ * back by id -> it appears in the store listing (the File System
+ * merge source) -> the runtime records the run in the TaskEngine ->
+ * and the source markers for every seam (command layer -> App ->
+ * workspace -> file system) are present in the shipped code.
  *
  * Run: npx tsx services/os_research_doc_workspace_test.ts
  * (also wired into `npm test`.)
@@ -91,16 +93,32 @@ check('report appears in the store listing (File System merge source)', listed.s
 
 // The runtime returns the created document in `artifacts` — the exact
 // payload the command layer now forwards to the workspace.
-const runtimeReport = await nvkRuntime.execute({ input: 'make a chess game', sessionId: 'workspace-test' });
-check('offline chess run completes', runtimeReport.status === 'complete', runtimeReport.message);
-const chessArt = artifactRegistry.getAllArtifacts().find((a) => a.title.toLowerCase().includes('chess'));
-check('runtime returns the created artifact with id + title + content', !!chessArt && !!chessArt.id && !!chessArt.title && typeof chessArt.content === 'string');
+// Round 5: the runtime build goes through the gateway with a mocked
+// fetch (the offline chess template is gone) — a minimal valid app
+// stands in for model output; the chain under test is runtime ->
+// artifact -> TaskEngine, not the model.
+const STUB_APP = `<!DOCTYPE html><html><head><title>Todos</title></head><body><h1>Todos</h1><script>var x = 1;</script></body></html>`;
+const realFetch = globalThis.fetch;
+(globalThis as { fetch: typeof fetch }).fetch = (async () => ({
+  ok: true,
+  status: 200,
+  json: async () => ({ text: STUB_APP, tier: 'workers-ai', model: 'test-model' }),
+})) as unknown as typeof fetch;
+let runtimeReport;
+try {
+  runtimeReport = await nvkRuntime.execute({ input: 'Build an app that tracks my daily todos', sessionId: 'workspace-test' });
+} finally {
+  (globalThis as { fetch: typeof fetch }).fetch = realFetch;
+}
+check('runtime build run completes', runtimeReport.status === 'complete', runtimeReport.message);
+const builtArt = artifactRegistry.getAllArtifacts().find((a) => a.title.toLowerCase().includes('todo'));
+check('runtime returns the created artifact with id + title + content', !!builtArt && !!builtArt.id && !!builtArt.title && typeof builtArt.content === 'string');
 
 // 2 — real runs are recorded in the TaskEngine (Active Tasks).
 const tasks = taskEngine.getAllTasks();
 check(
   'runtime run is recorded as a COMPLETED task',
-  tasks.some((t) => t.objective === 'make a chess game' && t.status === 'COMPLETED' && t.progress === 100),
+  tasks.some((t) => t.objective === 'Build an app that tracks my daily todos' && t.status === 'COMPLETED' && t.progress === 100),
   `tasks: ${tasks.map((t) => `${t.objective}:${t.status}`).join(', ')}`,
 );
 

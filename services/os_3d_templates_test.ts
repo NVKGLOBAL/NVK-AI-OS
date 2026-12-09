@@ -3,7 +3,8 @@
  *
  * The builder could only ship what it had templates for, and it had
  * no 3D family. Three verified templates now exist, built and verified
- * like chess/todo/calculator/pomodoro:
+ * like todo/calculator/pomodoro (round 5 removed the chess template —
+ * chess must generate, never serve canned code):
  *   orbit-particles — rotating particle sphere, count/spread/spin
  *   scatter-3d      — 3D scatter + near-neighbour links, count/distance
  *   param-3d        — torus knot, twist/detail/spin sliders
@@ -14,9 +15,9 @@
  * the test mounts each template with a Proxy-based THREE/OrbitControls
  * stub (any constructor/method returns a working stub object, the
  * renderer's domElement is a real canvas) and drives the sliders —
- * the same "does the app really work" bar as the chess jsdom tests.
- * The module source itself is syntax-checked with esbuild (imports
- * intact). A real browser mount is still on the deploy checklist.
+ * the same "does the app really work" bar the generated-chess live
+ * run holds. The module source itself is syntax-checked with esbuild
+ * (imports intact). A real browser mount is still on the deploy checklist.
  *
  * Run: npx tsx services/os_3d_templates_test.ts
  * (also wired into `npm test`.)
@@ -46,7 +47,10 @@ for (const t of TEMPLATES) {
   for (const p of t.prompts) {
     check(`"${p}" routes to ${t.id}`, detectTemplate(p)?.id === t.id, `got ${detectTemplate(p)?.id}`);
   }
-  const built = await buildApp(t.prompts[0]);
+  // Round 5: templates are the offline fallback only — cloud on
+  // generates everything. These assertions pin the offline path, so
+  // they pass cloudEnabled: false explicitly.
+  const built = await buildApp(t.prompts[0], { cloudEnabled: false });
   check(`${t.id} builds offline as a verified template`, built.engine === 'verified-template' && built.templateId === t.id);
   const v = validateAppHtml(built.html);
   check(`${t.id} validates (import map + module script)`, v.ok, v.errors.join('; '));

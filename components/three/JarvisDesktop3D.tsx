@@ -118,12 +118,16 @@ const PerformanceScaler: React.FC<{
       accumulatedTime.current = 0;
 
       // Adjust dpr based on FPS performance every 3 seconds to avoid visual jittering
+      // Round 5: the floor is 0.75, not 0.6 — the guard's minimal
+      // config floors DPR at 0.75 so the core keeps its glow; a
+      // scaler step to 0.6 would undercut it and alias the streams
+      // into a flat wash.
       if (now - lastScaleTime.current > 3000) {
         if (fps < 50) {
           // Frame rate is dropping below 50 FPS: scale down quality
-          if (currentDpr.current > 0.6) {
+          if (currentDpr.current > 0.75) {
             const nextDpr = parseFloat((currentDpr.current - 0.15).toFixed(2));
-            currentDpr.current = Math.max(0.6, nextDpr);
+            currentDpr.current = Math.max(0.75, nextDpr);
             onDprUpdate(currentDpr.current);
             lastScaleTime.current = now;
           }
@@ -155,6 +159,18 @@ const CanvasResizeHandler: React.FC = () => {
   return null;
 };
 
+/**
+ * Round 5 correction — this component IS the render loop, not a
+ * duplicate of one. A useFrame subscriber with a positive render
+ * priority takes over rendering from React Three Fiber (frameloop
+ * "always" does NOT also render when a priority-1 subscriber exists),
+ * so there is exactly one render per frame here. Do NOT "fix" it by
+ * removing this call: the scene would still render once per frame
+ * via R3F, but the 1 Hz background throttle (tab hidden) would be
+ * lost. The real FPS cost is the scene itself (Environment preset,
+ * Stars, particles), addressed by the guard quality wiring, not by
+ * this component.
+ */
 const ThrottledRenderer: React.FC<{ isTabVisible: boolean }> = ({ isTabVisible }) => {
   const lastRenderTime = useRef(0);
 
@@ -327,6 +343,12 @@ export const JarvisDesktop3D: React.FC<JarvisDesktop3DProps> = ({
   }, [performanceTier, isMobile]);
 
   const handleDprUpdate = (newDpr: number) => {
+    // Round 5: the guard's DPR is authoritative while degraded.
+    // The PerformanceScaler keeps firing its own DPR steps on low
+    // FPS — without this gate it overrode the guard's minimal DPR
+    // (0.75) with its own steps down toward 0.6, undercutting the
+    // glow floor the guard is supposed to hold.
+    if (perfQuality !== 'full') return;
     setDpr(newDpr);
     // If resolution falls below 1.0x dpr, automatically turn off heavy visual components to keep frame rate high
     if (newDpr < 1.0 && localPerformanceTier === 'high') {
@@ -549,7 +571,7 @@ export const JarvisDesktop3D: React.FC<JarvisDesktop3DProps> = ({
               pulse-only now — the old `size * pulse` scale made the
               effective radius size^2 (6.25), ~67% of stage height,
               and buried the shells/rings/particles. See agentCoreRadii. */}
-          <AgentCore state={agentState} size={2.5} onOrbClick={onOrbClick} />
+          <AgentCore state={agentState} size={2.5} onOrbClick={onOrbClick} quality={perfQuality} />
 
           {activeGlyphs.map((glyph, index) => (
             <OrbitingGlyph 

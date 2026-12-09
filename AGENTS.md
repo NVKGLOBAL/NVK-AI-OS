@@ -91,11 +91,13 @@ Use:
 (Dec 8, 2026 — Top-50 #50; the rule that caught rounds 1–3.)
 Code passing + HTTP 200 + a matching chunk hash is NOT proof. A deploy
 is done only when a real browser test passes: core in BOTH modes
-(Split AgentCore AND immersive CodexOrbSystem) + chess (e2–e4, "Black
-to move", "1. e4") + research doc (Texas solar, zero off-topic sources,
-one .md after two runs) + "Free cloud gateway: ACTIVE". See
-DEPLOY-CHECKLIST.md for the full checklist. Until that test passes, a
-deploy is UNVERIFIED — never call it fixed or live.
+(Split AgentCore AND immersive CodexOrbSystem, glowing green even at
+minimal quality) + 3D holographic chess GENERATED and played vs the
+AI (e2–e4, AI replies, "1. e4") + Aether Drift GENERATED and playable
++ research doc (Texas solar, zero off-topic sources, one .md after
+two runs) + "Free cloud gateway: ACTIVE". See DEPLOY-CHECKLIST.md
+for the full checklist. Until that test passes, a deploy is
+UNVERIFIED — never call it fixed or live.
 
 # 12. CHUNK-HASH RULE FOR GH-PAGES SNAPSHOT PUSHES
 A Vite rebuild can rename ANY hashed chunk, not just the entry. Before

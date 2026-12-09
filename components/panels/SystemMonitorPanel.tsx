@@ -24,9 +24,14 @@ function statusClass(status: HealthProbeResult['status']): string {
 const CHECKING: HealthProbeResult = { status: 'CHECKING', detail: 'probing…' };
 
 export const SystemMonitorPanel: React.FC = () => {
-  const { isModelLoaded, loadProgress, selectedModel, loadStatus, loadModel, selectedProvider, isCloudMode, setIsCloudMode, freeCloudEnabled } = useLocalLLM();
-  const loading = !isModelLoaded && loadProgress > 0 && loadStatus !== 'Error';
-  const loadFailed = !isModelLoaded && loadStatus === 'Error';
+  const { isModelLoaded, isLoading, loadProgress, selectedModel, loadStatus, loadModel, selectedProvider, isCloudMode, setIsCloudMode, freeCloudEnabled, error: loadError } = useLocalLLM();
+  // Round 5 (#47 fix): loading keys off isLoading, which the context
+  // sets at the tap — the old `loadProgress > 0` test showed nothing
+  // for the first ~20s (no progress callback had fired yet) and the
+  // tap looked dead. Failure shows the NAMED error (WebGPU vs
+  // network vs cache), not the bare "(Error)" the live test saw.
+  const loading = !isModelLoaded && isLoading;
+  const loadFailed = !isModelLoaded && !isLoading && loadStatus === 'Error';
   const [tasks, setTasks] = useState<NVKTask[]>([]);
   // Dec 8, 2026 (Phase 2): these three rows used to be hardcoded
   // CONNECTED — on the static Pages deploy there is no backend at
@@ -95,7 +100,7 @@ export const SystemMonitorPanel: React.FC = () => {
             <div className="flex justify-between"><span>Model:</span> <span className="text-cyan-400">{selectedModel || 'None'}</span></div>
             <div className="flex justify-between"><span>Status:</span> 
               <span className={isModelLoaded ? "text-emerald-400" : "text-amber-400"}>
-                {isModelLoaded ? 'ONLINE' : (loadProgress > 0 ? `LOADING (${Math.round(loadProgress)}%)` : 'OFFLINE — not downloaded')}
+                {isModelLoaded ? 'ONLINE' : (isLoading ? `LOADING (${Math.round(loadProgress)}%)` : 'OFFLINE — not downloaded')}
               </span>
             </div>
             {/* #47 (Dec 8, 2026): "OFFLINE — not downloaded" read as "the
@@ -128,7 +133,7 @@ export const SystemMonitorPanel: React.FC = () => {
                 )}
                 {loadFailed && (
                   <div className="mt-1 text-[10px] text-rose-400 leading-relaxed">
-                    Load failed ({loadStatus}). Check WebGPU / network and tap Load again — the free cloud gateway still answers meanwhile.
+                    Load failed — {loadError?.message || loadStatus}. Tap Load again to retry — the free cloud gateway still answers meanwhile.
                   </div>
                 )}
                 {!loading && !loadFailed && (

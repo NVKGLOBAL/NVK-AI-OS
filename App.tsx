@@ -2485,7 +2485,21 @@ const mockShatterpointData = {
           )}
         </AnimatePresence>
 
+        {/* Round 5 (Dec 8, 2026): in Split mode a pinned panel is
+            already IN the tab bed — rendering it again as an 850x750
+            floating overlay at z-1050+ puts it on top of the bed, so
+            clicks on the header tabs (and on panel content like the
+            chess pawn row) hit the overlay instead of the bed. That
+            is why the live test's tab clicks "did nothing". Split
+            mode therefore suppresses the floating overlay for every
+            pinned panel that already has a tab-bed surface. The one
+            exception is a URL window (3-part instance id): it has no
+            tab-bed surface, so its overlay is its only surface and
+            it stays. Unpinning in split mode still works from the
+            tab bed's own pin button. */}
         {panelsReady && activeCluster.pinnedPanelIds.map((instanceId, idx) => {
+          const isUrlWindow = instanceId.split('::').length >= 3;
+          if (effectiveWorkspaceMode === 'split' && !isUrlWindow) return null;
           const [panelId] = instanceId.split('::');
           const panelDef = PANEL_DEFINITIONS.find(p => p.id === panelId);
           const opacity = activeCluster.panelOpacities?.[instanceId] ?? activeCluster.panelOpacity;

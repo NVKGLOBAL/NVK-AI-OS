@@ -51,7 +51,11 @@ const SUGGESTED_COMMANDS = [
   { label: 'What is 5+5?', icon: Calculator },
   { label: 'Research NVK Global', icon: Search },
   { label: 'Create a pitch deck', icon: FileText },
-  { label: 'Make a chess game', icon: Terminal },
+  // Round 5: the suggestion now uses the smoke-test prompt (3D
+  // holographic chess vs the AI) — the old "Make a chess game" chip
+  // is the same generation path, but this prompt is the one the
+  // deploy checklist verifies.
+  { label: '3D holographic chess game where I can play the AI in a game of chess', icon: Terminal },
   { label: 'Open Spotify', icon: Layers }
 ];
 
@@ -273,7 +277,13 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
   // first tile (it covered the System Monitor panel's heading). Docked
   // means minimized by default — the bar, not the sheet — and not
   // draggable; the persisted floating position is kept for the 3D modes.
-  const isDeskMode = !isMobile && (workspaceMode === 'grid' || workspaceMode === '2d');
+  // Round-3: in grid and 2d modes the console docks as a bar at
+  // bottom 124px (56px tall) above the dock. Round 5 (Dec 8, 2026):
+  // SPLIT mode docks too. Before this, split was excluded, so the
+  // console floated at a persisted free position and could sit on
+  // top of the NODES strip — the live test found it covering the
+  // strip's left end, and clicks on the strip hit the console.
+  const isDeskMode = !isMobile && (workspaceMode === 'grid' || workspaceMode === '2d' || workspaceMode === 'split');
   useEffect(() => {
     if (isDeskMode) {
       setIsMinimized(true);

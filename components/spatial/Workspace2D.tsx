@@ -209,11 +209,17 @@ export const Workspace2D: React.FC<Workspace2DProps> = ({
   // no tile — in particular the first tile's heading — sits under it.
   // Mobile is untouched (the console is a bottom sheet there, and the
   // Desk grid is not the phone layout).
+  // Round 5 (Dec 8, 2026): SPLIT mode needs the same clearance. The
+  // split panel bed is nested inside the viewer div, but the dock and
+  // the console still sit at the VIEWPORT bottom in split mode — the
+  // live test found the dock covering the chess pawn row and the
+  // System Monitor rows because the bed had no bottom padding. Every
+  // non-immersive mode clears the dock now.
   return (
     <div 
       className={`absolute inset-0 bg-slate-950 overflow-hidden flex flex-col select-none z-10 transition-colors duration-300 ${
         config.compactMode ? 'text-[11px]' : 'text-xs'
-      } ${(workspaceMode === 'grid' || workspaceMode === '2d') && !isMobile ? 'pb-[188px]' : ''}`}
+      } ${workspaceMode !== 'immersive' && !isMobile ? 'pb-[188px]' : ''}`}
     >
       {/* Dynamic Customizable Wallpaper Overlay Backing */}
       <div className="absolute inset-0 pointer-events-none z-0 opacity-[0.09] transition-[color,background-color,border-color,text-decoration-color,fill,stroke,opacity,box-shadow,transform,translate,scale,rotate,filter,backdrop-filter] duration-500">
@@ -516,9 +522,18 @@ export const Workspace2D: React.FC<Workspace2DProps> = ({
                     className="flex-1 overflow-hidden flex flex-col rounded-xl border transition-[color,background-color,border-color,text-decoration-color,fill,stroke,opacity,box-shadow,transform,translate,scale,rotate,filter,backdrop-filter] duration-300"
                     style={getCardStyle(nodeId)}
                   >
-                    {/* Panel Header */}
+                    {/* Panel Header — Round 5: the label area is a
+                        focus control. Grid cards had NO click target
+                        to switch to a panel (only the tab bed and the
+                        NODES strip switched), so a grid card was a
+                        dead end. Clicking the header focuses this
+                        node in single view. */}
                     <div className="flex justify-between items-center bg-slate-900/60 border-b border-slate-950 px-3 py-1.5 select-none shrink-0">
-                      <div className="flex items-center gap-2">
+                      <div
+                        className="flex items-center gap-2 cursor-pointer"
+                        title="Click to focus this panel"
+                        onClick={() => { setActive2dNodeId(nodeId); updateConfig({ layoutType: 'single' }); }}
+                      >
                         <i className={`${panelDef?.icon || 'ri-cpu-line'} text-xs ${themeClasses.text}`}></i>
                         <span className="font-mono text-[9px] uppercase text-slate-200 tracking-widest">{node.label}</span>
                         <span className="text-[7px] font-mono text-slate-600 bg-slate-950 px-1 py-0.5 rounded leading-none">SPLIT-GRID #{idx+1}</span>

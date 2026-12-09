@@ -1436,6 +1436,11 @@ export interface AdvancedReasoningPanelProps {
 export interface LocalLLMContextType {
   isModelLoaded: boolean;
   isGenerating: boolean;
+  /** Round 5 (#47 fix): true from the moment Load is tapped until the
+      model is ready or the load fails. The panel keys its progress UI
+      off this — the old `loadProgress > 0` test showed nothing for
+      the first 20s (no callback had fired yet) and the tap looked dead. */
+  isLoading: boolean;
   loadProgress: number; // 0 to 100
   loadStatus: string; // "Initializing", "Downloading", "Ready", "Error"
   error: Error | null;

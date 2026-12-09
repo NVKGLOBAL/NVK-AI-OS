@@ -65,8 +65,10 @@ check('a CDN import map fails validation', !badCdn.ok && badCdn.errors.some((e) 
 const badJson = GOOD_3D.replace(JSON.stringify({ imports: { three: './three-sandbox/three.module.min.js', 'three/addons/': './three-sandbox/addons/' } }, null, 2), '{not json');
 check('a broken import map fails validation', !validateAppHtml(badJson).ok);
 
-// 4 — the builder routes 3D prompts to the local-runtime templates.
-const orbit = await buildApp('Build a 3D orbit particle field');
+// 4 — the builder routes 3D prompts to the local-runtime templates
+// when cloud generation is OFF (round 5: templates are the offline
+// fallback only — cloud on generates everything).
+const orbit = await buildApp('Build a 3D orbit particle field', { cloudEnabled: false });
 check('3D particle prompt builds offline via the verified template', orbit.engine === 'verified-template' && orbit.templateId === 'orbit-particles');
 check('built 3D app carries the local import map', orbit.html.includes('three-sandbox/three.module.min.js'));
 check('built 3D app has zero external script/link/img URLs', !/src\s*=\s*["']https?:|href\s*=\s*["']https?:/i.test(orbit.html));

@@ -3,6 +3,7 @@ import { artifactRegistry, Artifact } from '../../src/nvk/artifacts/ArtifactRegi
 import { nvkEventBus } from '../../src/nvk/events/NVKEventBus';
 import { readCloudEnabled, setCloudEnabled } from '../../services/appBuilder';
 import { deployApp, repoNameFor } from '../../services/appDeploy';
+import { APP_PREVIEW_SELECT_EVENT, readSelectedAppPreviewArtifact } from '../../services/appPreviewSelection';
 
 /**
  * App Preview panel — the builder's front end (Dec 8, 2026 upgrade).
@@ -61,7 +62,7 @@ function storeStored(key: string, value: string): void {
 
 export function AppPreviewPanel() {
   const [apps, setApps] = useState<Artifact[]>(() => loadApps());
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(() => readSelectedAppPreviewArtifact());
   const [cloudOn, setCloudOn] = useState<boolean>(() => readCloudEnabled());
   const [token, setToken] = useState<string>(() => readStored(TOKEN_KEY));
   const [owner, setOwner] = useState<string>(() => readStored(OWNER_KEY));
@@ -70,12 +71,37 @@ export function AppPreviewPanel() {
   const [deployUrl, setDeployUrl] = useState<string>('');
   const [deploying, setDeploying] = useState(false);
 
-  const refresh = useCallback(() => setApps(loadApps()), []);
+  const refresh = useCallback(() => {
+    setApps(loadApps());
+    // Round 5: a named app can be selected from outside React (the
+    // dispatcher, after "open the X visualization in App Preview").
+    // The selection arrives as a window event + a stored id; pick it
+    // up on every refresh, not just on mount.
+    const stored = readSelectedAppPreviewArtifact();
+    if (stored) setSelectedId(stored);
+  }, []);
   useEffect(() => {
     const unsub = nvkEventBus.subscribe((event) => {
       if (event.type === 'artifact.created') refresh();
     });
-    return unsub;
+    // Round 5: the panel can sit mounted while a new app is built
+    // elsewhere, or while the dispatcher selects a named app. The
+    // bus event above only fires on creation — a window-focus
+    // refresh + the explicit select event cover the other paths, so
+    // the list is never stale when the user looks at it.
+    const onFocus = () => refresh();
+    const onSelect = (e: Event) => {
+      const id = (e as CustomEvent<{ artifactId?: string }>).detail?.artifactId;
+      refresh();
+      if (id) setSelectedId(id);
+    };
+    window.addEventListener('focus', onFocus);
+    window.addEventListener(APP_PREVIEW_SELECT_EVENT, onSelect);
+    return () => {
+      unsub();
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener(APP_PREVIEW_SELECT_EVENT, onSelect);
+    };
   }, [refresh]);
 
   const selected = apps.find((a) => a.id === selectedId) || apps[0] || null;
@@ -133,14 +159,14 @@ export function AppPreviewPanel() {
     <div className="p-4 bg-zinc-950 text-white min-h-full">
       <h2 className="text-xl font-bold">App Preview</h2>
       <p className="text-sm text-zinc-400 mt-1">
-        Apps built by the NVK builder, running live. Ask NVK to build an app — a chess game, a todo tracker, a calculator, or anything else.
+        Apps built by the NVK builder, running live. Ask NVK to build an app — a todo tracker, a calculator, a game, or anything else.
       </p>
 
       {apps.length === 0 && (
         <div className="mt-6 rounded-lg border border-zinc-700 bg-zinc-900 p-4">
           <p className="font-semibold">No apps built yet.</p>
           <p className="text-sm text-zinc-400 mt-1">
-            Try “Make a chess game” or “Build an app that tracks my daily todos”. Verified templates run fully offline; anything else uses the CODEXA cloud gateway (free tier) unless you turn it off below.
+            Try “Build an app that tracks my daily todos” or “Build a 3D holographic chess game I can play against the AI”. Apps are generated through the CODEXA cloud gateway (free tier); verified templates are only the offline fallback when cloud generation is off.
           </p>
         </div>
       )}
@@ -236,7 +262,7 @@ export function AppPreviewPanel() {
                 setCloudEnabled(e.target.checked);
               }}
             />
-            Cloud generation (CODEXA gateway, free tier) for requests no verified template covers. Off = templates only; other requests fail honestly.
+            Cloud generation (CODEXA gateway, free tier) — every request is generated through the gateway when this is on. Off = verified templates only (offline fallback); other requests fail honestly.
           </label>
         </div>
       )}

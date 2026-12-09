@@ -3,15 +3,20 @@
  *
  * Pure-module test — no server, no model, no network (fetch is mocked).
  * Verifies the builder contracts:
- *  (1) known prompts return verified, working templates — a chess game
- *      that actually plays (Fool's mate = checkmate, castling, en
- *      passant, promotion), a todo tracker that saves/filters, a
- *      calculator that computes, a pomodoro timer that counts down
- *      and switches modes;
- *  (2) novel prompts go through the CODEXA gateway with strict
+ *  (1) templates are the OFFLINE FALLBACK only (cloud off): a todo
+ *      tracker that saves/filters, a calculator that computes, a
+ *      pomodoro timer that counts down and switches modes. The chess
+ *      template was REMOVED in round 5 (NvK, Dec 8 17:00 PT — "Chess
+ *      is not supposed to be a pre-made game, it is supposed to prove
+ *      it can make it") — a chess prompt must GENERATE, never serve
+ *      canned code, and cloud-on requests never serve any template;
+ *  (2) games split first through the gateway (chess + arcade) with
+ *      game-aware prompts and game validation, falling through to the
+ *      normal path when a split fails validation;
+ *  (3) novel prompts go through the CODEXA gateway with strict
  *      validation, one repair retry, and honest failure — never a
  *      placeholder, never a fake success;
- *  (3) the GitHub deploy path builds the exact API calls and executes
+ *  (4) the GitHub deploy path builds the exact API calls and executes
  *      them against a mocked fetch — no token means no deploy, a bad
  *      token means a clear 401 error, an existing repo is updated
  *      rather than failing.
@@ -20,12 +25,23 @@
  * (also wired into `npm test`.)
  */
 import { JSDOM } from 'jsdom';
-import { detectTemplate, CHESS_HTML, TODO_HTML, CALCULATOR_HTML, POMODORO_HTML } from './appTemplates';
+import { detectTemplate, TODO_HTML, CALCULATOR_HTML, POMODORO_HTML } from './appTemplates';
 import {
   buildApp,
   validateAppHtml,
   extractHtml,
   readCloudEnabled,
+  isChessRequest,
+  isGameRequest,
+  validateChessApp,
+  validateGameApp,
+  buildChessPart1Prompt,
+  buildChessPart2Prompt,
+  buildGamePart1Prompt,
+  buildGamePart2Prompt,
+  trySplitGenerate,
+  GATEWAY_MAX_TOKENS,
+  SPLIT_MARKER,
 } from './appBuilder';
 import { buildDeployPlan, deployApp, repoNameFor } from './appDeploy';
 import { intentEngine } from '../src/nvk/intent/IntentEngine';
@@ -69,28 +85,32 @@ function mockFetch(queue: MockResponse[]): (input: string) => Promise<MockRespon
 }
 
 // ---------------------------------------------------------------- templates
+// Round 5: templates are the OFFLINE fallback only (cloud off). With
+// cloud on, every request generates — see the game + gateway sections.
 console.log('TEMPLATE DETECTION');
-check('chess prompt matches chess', detectTemplate('Make a chess game')?.id === 'chess');
+check('chess prompt matches NO template (removed round 5 — chess must generate)', detectTemplate('Make a chess game') === null);
+check('3D holographic chess prompt matches NO template', detectTemplate('3D holographic chess game where I can play the AI in a game of chess') === null);
 check('todo prompt matches todo', detectTemplate('Build an app that tracks my daily todos')?.id === 'todo');
 check('calculator prompt matches calculator', detectTemplate('I need a calculator')?.id === 'calculator');
 check('pomodoro prompt matches pomodoro', detectTemplate('Build me a pomodoro timer')?.id === 'pomodoro');
 check('novel prompt matches nothing', detectTemplate('Build me a habit tracker app') === null);
 check('cloud toggle defaults on (no DOM in Node)', readCloudEnabled() === true);
 
-console.log('BUILDER — TEMPLATE PATH (no network)');
+console.log('BUILDER — TEMPLATE PATH, CLOUD OFF (no network)');
 {
-  const chess = await buildApp('Make a chess game');
-  check('chess builds offline', chess.engine === 'verified-template');
-  check('chess is labelled offline', chess.engineLabel.includes('offline'));
-  check('chess html is a complete file', validateAppHtml(chess.html).ok);
-  check('chess html contains real rules', /checkmate|castl|en passant/i.test(chess.html));
-  check('chess title is the template title', chess.title === 'Chess');
-  const todo = await buildApp('track my daily todos');
+  const todo = await buildApp('track my daily todos', { cloudEnabled: false });
   check('todo builds offline', todo.engine === 'verified-template' && todo.templateId === 'todo');
   check('todo html persists items', todo.html.includes('localStorage'));
-  const pomo = await buildApp('build me a pomodoro timer app');
+  const pomo = await buildApp('build me a pomodoro timer app', { cloudEnabled: false });
   check('pomodoro builds offline', pomo.engine === 'verified-template' && pomo.templateId === 'pomodoro');
   check('pomodoro html is a complete file', validateAppHtml(pomo.html).ok);
+  let msg = '';
+  try {
+    await buildApp('Make a chess game', { cloudEnabled: false });
+  } catch (e) {
+    msg = String((e as Error)?.message || e);
+  }
+  check('chess with cloud off fails honestly (no chess template anymore)', msg.includes('APP_BUILD_NO_TEMPLATE'), msg);
 }
 
 // ------------------------------------------------------------------ gateway
@@ -153,6 +173,173 @@ console.log('BUILDER — GATEWAY PATH (mocked fetch)');
     msg = String((e as Error)?.message || e);
   }
   check('cloud off + no template fails honestly', msg.includes('APP_BUILD_NO_TEMPLATE'), msg);
+}
+{
+  // Round 5: the gateway defaults to 512 tokens when max_tokens is
+  // absent — every OS call must request the full 4096 cap, or a full
+  // game truncates at ~1,500 chars (the live chess/drift failure).
+  let sentBody = '';
+  const fetchCapture = (async (_url: string, init?: { body?: string }) => {
+    sentBody = String(init?.body ?? '');
+    return mockResponse(200, { text: GOOD_APP, tier: 'workers-ai' });
+  }) as never;
+  await buildApp('Build me a habit tracker app', { fetchImpl: fetchCapture });
+  check('gateway call requests the full 4096-token budget', (() => {
+    try {
+      return (JSON.parse(sentBody) as { max_tokens?: number }).max_tokens === GATEWAY_MAX_TOKENS && GATEWAY_MAX_TOKENS === 4096;
+    } catch {
+      return false;
+    }
+  })(), sentBody.slice(0, 120));
+}
+
+// ------------------------------------------------------- game split-first
+// Round 5 (Dec 8, 2026): games split first with game-aware prompts.
+// The mocked "gateway" returns canned split parts — these fixtures
+// stand in for MODEL OUTPUT (what a gateway reply looks like), not
+// shipped templates: they prove the wiring (split-first routing,
+// assembly, game validation, engine label), while real gameplay of
+// generated chess is proven by the live gateway run, not by a canned
+// template. The old jsdom chess-gameplay block tested the REMOVED
+// canned template and is gone with it.
+console.log('GAME SPLIT-FIRST (mocked fetch)');
+const CHESS_PART1 =
+  `<!DOCTYPE html><html><head><title>Chess</title></head><body>` +
+  `<div id="turn">White to move</div><div id="moves"></div><div id="status"></div><button id="new">New Game</button>` +
+  `<script type="importmap">{"imports":{"three":"./three-sandbox/three.module.min.js","three/addons/":"./three-sandbox/addons/"}}</script>` +
+  `<script type="module">import * as THREE from 'three'; import { OrbitControls } from 'three/addons/controls/OrbitControls.js'; ` +
+  `var scene = new THREE.Scene(); var camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100); ` +
+  `function bestMove(){ return null; } ` +
+  `window.NVKChess = { move: function(f,t){ return true; }, legalMoves: function(){ return []; }, status: function(){ return 'White to move'; }, board: function(){ return []; }, turn: function(){ return 'w'; } };\n` +
+  `${SPLIT_MARKER}\n`;
+const CHESS_PART2 =
+  `// checkmate stalemate minimax AI opponent\nfunction aiMove(){ return bestMove(); }\n</script></body></html>`;
+const GAME_PART1 =
+  `<!DOCTYPE html><html><head><title>Game</title></head><body>` +
+  `<div id="hud">Score <span id="score">0</span></div><button id="mute">Mute</button><canvas id="game"></canvas>` +
+  `<div id="start">Tap to start</div><div id="over" style="display:none">Game Over <button id="again">Play Again</button></div>` +
+  `<script>var cv = document.getElementById('game'); var ctx = cv.getContext('2d'); ` +
+  `var S = { score: 0, lives: 3, phase: 1, over: false, muted: false }; ` +
+  `function loop(){ requestAnimationFrame(loop); } ` +
+  `window.NVKGame = { state: function(){ return S; }, start: function(){ S.over = false; }, toggleMute: function(){ S.muted = !S.muted; } }; loop();\n` +
+  `${SPLIT_MARKER}\n`;
+const GAME_PART2 =
+  `// game over — procedural audio, graze, overdrive\nvar AC = window.AudioContext || window.webkitAudioContext; ` +
+  `function beep(){ if (!S.muted && AC) { var a = new AC(); } } function endGame(){ S.over = true; }\n</script></body></html>`;
+
+check('isChessRequest spots chess', isChessRequest('3D holographic chess game where I can play the AI in a game of chess'));
+check('isChessRequest is false for other games', !isChessRequest('Build a brick-breaker game'));
+check('isGameRequest spots games', isGameRequest('Build a brick-breaker game') && isGameRequest('Tailored to test to see if an ai can make games people would play'));
+check('isGameRequest is false for a plain tracker', !isGameRequest('Build me a habit tracker app'));
+check('chess part 1 prompt demands the local three.js import map', buildChessPart1Prompt('3D holographic chess game').includes('./three-sandbox/three.module.min.js'));
+check('chess part 1 prompt forbids a stubbed hook (part 2 defines it)', buildChessPart1Prompt('3D holographic chess game').includes('Do NOT define window.NVKChess in part 1'));
+check('chess part 2 prompt demands the NVKChess hook wired to the real rules', buildChessPart2Prompt('3D holographic chess game', 'tail').includes('window.NVKChess') && buildChessPart2Prompt('3D holographic chess game', 'tail').includes('must actually play'));
+check('chess part 2 prompt demands rules + AI', buildChessPart2Prompt('3D holographic chess game', 'tail').includes('minimax') && buildChessPart2Prompt('3D holographic chess game', 'tail').includes('checkmate'));
+check('arcade part 1 prompt demands Canvas 2D and defers the hook to part 2', buildGamePart1Prompt('arcade game').includes('Canvas 2D') && buildGamePart1Prompt('arcade game').includes('Do NOT define window.NVKGame in part 1'));
+check('arcade part 2 prompt demands the NVKGame hook wired to the real state', buildGamePart2Prompt('arcade game', 'tail').includes('window.NVKGame'));
+check('validateChessApp rejects a flat 2D board with no AI', !validateChessApp(GOOD_APP).ok);
+check('validateChessApp accepts a 3D + AI split', validateChessApp(CHESS_PART1.replace(SPLIT_MARKER, '') + CHESS_PART2).ok);
+check('validateGameApp rejects a canvas-less app', !validateGameApp(GOOD_APP).ok);
+check('validateGameApp accepts a loop + audio + end-state split', validateGameApp(GAME_PART1.replace(SPLIT_MARKER, '') + GAME_PART2).ok);
+check('validateGameApp accepts "Play Again" + final score as the end state', validateGameApp(`<!DOCTYPE html><html><head><title>G</title></head><body><canvas id="c"></canvas><button id="mute">Mute</button><div>Final Score: 12</div><button>Play Again</button><script>var AC = new AudioContext(); function loop(){ requestAnimationFrame(loop); } loop(); window.NVKGame = { state: function(){ return {}; }, start: function(){}, toggleMute: function(){} };</script></body></html>`).ok);
+{
+  // Round 5: a gateway timeout is a failed attempt, not a raw throw —
+  // the builder retries once, then fails honestly as
+  // APP_GENERATION_FAILED. Before this fix the raw timeout escaped.
+  const fetchTimeout = (async () => {
+    throw new Error('CODEXA gateway timed out after 45s — the cloud model did not answer in time.');
+  }) as never;
+  let msg = '';
+  try {
+    await buildApp('Build me a habit tracker app', { fetchImpl: fetchTimeout });
+  } catch (e) {
+    msg = String((e as Error)?.message || e);
+  }
+  check('gateway timeout fails honestly (APP_GENERATION_FAILED, not a raw throw)', msg.includes('APP_GENERATION_FAILED'), msg);
+}
+// Round 5: a `const` that is later reassigned parses but throws on
+// the first frame — the live Aether Drift output died exactly this
+// way (const score/enemies reassigned every tick).
+const CONST_BUG_APP = `<!DOCTYPE html><html><head><title>B</title></head><body><script>const score = 0; const enemies = []; function update(){ score++; enemies = []; } update();</script></body></html>`;
+check('const reassignment fails validation', !validateAppHtml(CONST_BUG_APP).ok && validateAppHtml(CONST_BUG_APP).errors.some((e) => e.includes("declared const but reassigned")), validateAppHtml(CONST_BUG_APP).errors.join('; '));
+check('const object mutation is fine (no false positive)', validateAppHtml(`<!DOCTYPE html><html><head><title>B</title></head><body><script>const p = { x: 1 }; p.x = 2; const s = { n: 0 }; s.n++;</script></body></html>`).ok);
+check('property writes do not false-positive on const names', validateAppHtml(`<!DOCTYPE html><html><head><title>B</title></head><body><script>const score = 0; const o = {}; o.score = 5;</script></body></html>`).ok);
+{
+  const fetchChess = mockFetch([
+    mockResponse(200, { text: CHESS_PART1, tier: 'workers-ai', model: 'fast' }),
+    mockResponse(200, { text: CHESS_PART2, tier: 'workers-ai', model: 'fast' }),
+  ]);
+  const app = await buildApp('3D holographic chess game where I can play the AI in a game of chess', { fetchImpl: fetchChess as never });
+  check('3D chess generates (not templated)', app.engine === 'codexa-gateway' && app.templateId === null, app.engine);
+  check('3D chess split output validates as a chess app', validateChessApp(app.html).ok && validateAppHtml(app.html).ok);
+  check('3D chess html is generated, not the removed template', !app.html.includes('startBoard(){return ["r","n","b","q","k","b","n","r"'));
+}
+{
+  const fetchGame = mockFetch([
+    mockResponse(200, { text: GAME_PART1, tier: 'workers-ai', model: 'fast' }),
+    mockResponse(200, { text: GAME_PART2, tier: 'workers-ai', model: 'fast' }),
+  ]);
+  const app = await buildApp('Tailored to test to see if an ai can make games people would play', { fetchImpl: fetchGame as never });
+  check('arcade game generates (not templated)', app.engine === 'codexa-gateway' && app.templateId === null, app.engine);
+  check('arcade game split output validates as a game app', validateGameApp(app.html).ok && validateAppHtml(app.html).ok);
+}
+{
+  // A split that fails game validation falls through to the normal
+  // single attempt instead of returning a bad game as a success —
+  // and the single attempt must itself pass game validation (round 5:
+  // a valid-HTML toy is not a chess game).
+  const CHESS_ASSEMBLED = CHESS_PART1.replace(SPLIT_MARKER, '') + CHESS_PART2;
+  const BAD_CHESS_PART2 = `// no rules here\nvar x = 1;\n</script></body></html>`;
+  const fetchBadSplit = mockFetch([
+    mockResponse(200, { text: CHESS_PART1, tier: 'workers-ai' }),
+    mockResponse(200, { text: BAD_CHESS_PART2, tier: 'workers-ai' }),
+    mockResponse(200, { text: CHESS_ASSEMBLED, tier: 'workers-ai' }),
+  ]);
+  const app = await buildApp('3D holographic chess game where I can play the AI in a game of chess', { fetchImpl: fetchBadSplit as never });
+  check('invalid chess split falls through to a valid single attempt', app.engine === 'codexa-gateway' && validateChessApp(app.html).ok, app.html.slice(0, 60));
+}
+{
+  // Round 5: a game that fails game validation on the single-attempt
+  // path is a failed attempt, not a success — the live Aether Drift
+  // run returned a valid-HTML toy (no NVKGame, no audio, no end
+  // state) as a "success" because only validateAppHtml gated it.
+  const BAD_GAME = `<!DOCTYPE html><html><head><title>G</title></head><body><canvas id="c"></canvas><script>var x = 1;</script></body></html>`;
+  const fetchToy = mockFetch([
+    mockResponse(200, { text: GOOD_APP, tier: 'workers-ai' }),
+    mockResponse(200, { text: GOOD_APP, tier: 'workers-ai' }),
+    mockResponse(200, { text: BAD_GAME, tier: 'workers-ai' }),
+    mockResponse(200, { text: BAD_GAME, tier: 'workers-ai' }),
+  ]);
+  let msg = '';
+  try {
+    await buildApp('Tailored to test to see if an ai can make games people would play', { fetchImpl: fetchToy as never });
+  } catch (e) {
+    msg = String((e as Error)?.message || e);
+  }
+  check('toy game fails honestly with the missing game pieces named', msg.includes('APP_GENERATION_FAILED') && msg.includes('NVKGame'), msg);
+}
+{
+  // ...but a single-attempt game that DOES pass game validation returns.
+  const fetchRealGame = mockFetch([
+    mockResponse(200, { text: GOOD_APP, tier: 'workers-ai' }),
+    mockResponse(200, { text: GOOD_APP, tier: 'workers-ai' }),
+    mockResponse(200, { text: GAME_PART1.replace(SPLIT_MARKER, '') + GAME_PART2, tier: 'workers-ai' }),
+  ]);
+  const app = await buildApp('Tailored to test to see if an ai can make games people would play', { fetchImpl: fetchRealGame as never });
+  check('single-attempt game that passes game validation returns', app.engine === 'codexa-gateway' && validateGameApp(app.html).ok);
+}
+{
+  // Round 5: a part 1 that ignores the stop marker (writes a complete
+  // file instead of stopping) must NOT trigger a part-2 call — the
+  // attempt fails fast and retries compact. Two part-1 calls (full +
+  // compact), zero part-2 calls.
+  let calls = 0;
+  const fetchNoMarker = (async () => {
+    calls++;
+    return mockResponse(200, { text: GOOD_APP, tier: 'workers-ai' });
+  }) as never;
+  const split = await trySplitGenerate('Build a 3D orbit particle field', fetchNoMarker as never, 45000);
+  check('marker-less part 1 fails the split without a part-2 call', split.ok === false && calls === 2, `calls=${calls}`);
 }
 
 // --------------------------------------------------------------- validation
@@ -278,6 +465,10 @@ check('make a call is not an app request',
   intentEngine.classify('Make a call to mom').intent !== 'software_generation');
 
 // ------------------------------------------------------- template gameplay
+// (Round 5: the jsdom chess-gameplay block tested the REMOVED canned
+// chess template and is gone with it. Real gameplay of GENERATED
+// chess is proven by the live gateway run — see the round-5 report —
+// not by a canned template.)
 console.log('TEMPLATE GAMEPLAY (jsdom — the apps must really work)');
 function load(html: string) {
   const dom = new JSDOM(html.replaceAll('{{TITLE}}', 'Test'), {
@@ -286,36 +477,6 @@ function load(html: string) {
     pretendToBeVisual: true,
   });
   return dom.window as unknown as Record<string, unknown>;
-}
-{
-  const w = load(CHESS_HTML);
-  const C = w.NVKChess as {
-    move(a: number, b: number, p?: string): boolean;
-    legalMoves(): unknown[];
-    status(): string;
-    board(): string[];
-    load(b: string[], t: string): void;
-  };
-  check('chess: 20 legal moves at start', C.legalMoves().length === 20, `got ${C.legalMoves().length}`);
-  check('chess: illegal move rejected', C.move(52, 28) === false);
-  C.move(53, 45);
-  C.move(12, 28);
-  C.move(54, 38);
-  C.move(3, 39);
-  check("chess: Fool's mate is checkmate", C.status() === 'Black wins by checkmate', `got ${C.status()}`);
-  const b1 = new Array(64).fill('');
-  b1[60] = 'K'; b1[63] = 'R'; b1[4] = 'k';
-  C.load(b1, 'w');
-  check('chess: kingside castling works', C.move(60, 62) && C.board()[62] === 'K' && C.board()[61] === 'R');
-  const b2 = new Array(64).fill('');
-  b2[28] = 'P'; b2[11] = 'p'; b2[60] = 'K'; b2[4] = 'k';
-  C.load(b2, 'b');
-  C.move(11, 27);
-  check('chess: en passant works', C.move(28, 19) && C.board()[19] === 'P' && C.board()[27] === '');
-  const b3 = new Array(64).fill('');
-  b3[8] = 'P'; b3[60] = 'K'; b3[4] = 'k';
-  C.load(b3, 'w');
-  check('chess: promotion works', C.move(8, 0, 'Q') && C.board()[0] === 'Q');
 }
 {
   const w = load(TODO_HTML);

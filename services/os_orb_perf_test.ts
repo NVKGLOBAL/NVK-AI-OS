@@ -54,6 +54,14 @@ const minimal = estimateOrbCost(ORB_QUALITY_CONFIGS.minimal);
 check('#33 reduced costs less than full', reduced.cost < full.cost, `${reduced.cost} vs ${full.cost}`);
 check('#33 minimal costs less than reduced', minimal.cost < reduced.cost, `${minimal.cost} vs ${reduced.cost}`);
 check('#33 minimal disables bloom entirely', ORB_QUALITY_CONFIGS.minimal.bloomStrength === 0);
+// Round 5: minimal keeps the LOOK — the old minimal (DPR 0.6, no
+// lattice) rendered the live core as a flat pale disc. Minimal now
+// floors DPR at 0.75, keeps one lattice shell, and drops the stream
+// frequency so the green bands stay legible on the low-res canvas.
+check('round 5: minimal DPR floors at 0.75 (not 0.6)', ORB_QUALITY_CONFIGS.minimal.dpr === 0.75);
+check('round 5: minimal keeps one lattice shell', ORB_QUALITY_CONFIGS.minimal.latticeShells === 1);
+check('round 5: stream detail steps down with quality (full > reduced > minimal)', ORB_QUALITY_CONFIGS.full.streamDetail > ORB_QUALITY_CONFIGS.reduced.streamDetail && ORB_QUALITY_CONFIGS.reduced.streamDetail > ORB_QUALITY_CONFIGS.minimal.streamDetail);
+check('round 5: minimal stream detail stays above 0.5 (bands stay visible)', ORB_QUALITY_CONFIGS.minimal.streamDetail > 0.5);
 check('#33 full halves the legacy particle count', ORB_QUALITY_CONFIGS.full.particles === 600 && ORB_LEGACY_CONFIG.particles === 1200);
 check('#33 full cuts bloom strength vs legacy', ORB_QUALITY_CONFIGS.full.bloomStrength < ORB_LEGACY_CONFIG.bloomStrength);
 check('#33 full caps DPR at 1.0 (legacy 1.25)', ORB_QUALITY_CONFIGS.full.dpr === 1.0);
@@ -105,6 +113,16 @@ check('Codex background particles are halved (1200 -> 600)', codex.includes('IS_
 check('Codex bloom strength is cut (0.9 -> 0.7)', codex.includes('bloomPass.strength = 0.7'));
 const agentCore = readFileSync('components/three/AgentCore.tsx', 'utf8');
 check('AgentCore particles are cut (1000 -> 600)', agentCore.includes("performanceTier === 'low' ? 300 : 600"));
+// Round 5: the guard quality must actually reach the core. Before
+// this, AgentCore read only the global tier — the guard could step
+// to minimal while the core still rendered 600 particles and both
+// shells, and the shader bands aliased flat at DPR 0.6.
+check('round 5: AgentCore accepts the guard quality prop', agentCore.includes('quality?: OrbQuality') && agentCore.includes('ORB_QUALITY_CONFIGS[quality].streamDetail'));
+check('round 5: AgentCore particle count follows quality (minimal 150)', agentCore.includes("quality === 'minimal' ? 150"));
+check('round 5: AgentCore keeps shell 1 + ring 1 at minimal, drops only the second pair', agentCore.includes("quality !== 'minimal'") && agentCore.includes('uDetail'));
+check('round 5: Jarvis passes the guard quality into AgentCore', jarvis.includes('quality={perfQuality}'));
+check('round 5: scaler DPR floor is 0.75, not 0.6', jarvis.includes('Math.max(0.75, nextDpr)'));
+check('round 5: scaler DPR steps are gated while the guard is degraded', jarvis.includes("if (perfQuality !== 'full') return;"));
 const monitor = readFileSync('components/panels/SystemMonitorPanel.tsx', 'utf8');
 check(
   '#48 System Monitor shows the guard state (degraded + reason)',

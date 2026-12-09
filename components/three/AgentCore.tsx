@@ -3,6 +3,7 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { AgentCoreState } from '../../types';
 import { useSystemState } from '../../context/SystemContext';
+import { ORB_QUALITY_CONFIGS, type OrbQuality } from '../../services/orbPerformance';
 
 // Dec 8, 2026 — round 3 live failure: the Split-stage core was a FLAT
 // PALE MINT DISC. Root cause, proven from the live bundle: the stage
@@ -48,6 +49,7 @@ export const AGENT_CORE_VERTEX_SHADER = /* glsl */ `
 export const AGENT_CORE_FRAGMENT_SHADER = /* glsl */ `
   uniform float uTime;
   uniform float uActivity;
+  uniform float uDetail;
   varying vec3 vNormal;
   varying vec3 vPos;
   void main() {
@@ -61,8 +63,13 @@ export const AGENT_CORE_FRAGMENT_SHADER = /* glsl */ `
     // with time. They are computed from the sphere's own surface
     // angles, so they wrap the face of the orb instead of sitting on
     // some buried ring inside it (the CodexOrbSystem torus mistake).
-    float stream1 = sin(lon * 5.0 + lat * 6.0 - uTime * 1.4);
-    float stream2 = sin(lat * 9.0 + lon * 2.0 + uTime * 2.1);
+    // uDetail scales the band frequency: at degraded quality the
+    // canvas runs at a lower DPR, and fine bands alias into a uniform
+    // wash (round 5: the live core went flat pale grey-green). Coarser
+    // bands + a tighter smoothstep keep the streams legible instead.
+    float d = uDetail;
+    float stream1 = sin(lon * 5.0 * d + lat * 6.0 * d - uTime * 1.4);
+    float stream2 = sin(lat * 9.0 * d + lon * 2.0 * d + uTime * 2.1);
     float flow = smoothstep(0.55, 1.0, stream1) * 0.75
                + smoothstep(0.60, 1.0, stream2) * 0.55;
     float pulse = 0.88 + 0.12 * sin(uTime * 2.0);
@@ -129,13 +136,21 @@ interface AgentCoreProps {
   size?: number;
   onExtrudeGlyph?: () => void;
   onOrbClick?: () => void;
+  /**
+   * Round 5 (Dec 8, 2026): the perf-guard quality. At minimal the
+   * core keeps its glow — coarser stream bands (uDetail), one lattice
+   * shell and one stream ring stay, only the second shell/ring drop.
+   * The old behavior cut everything that made the orb read as an orb.
+   */
+  quality?: OrbQuality;
 }
 
 export const AgentCore: React.FC<AgentCoreProps> = ({
   state = 'idle',
   color = '#00ffb3',
   size = 1.0,
-  onOrbClick
+  onOrbClick,
+  quality = 'full',
 }) => {
   const meshRef = useRef<THREE.Mesh>(null);
   const atmosphereRef = useRef<THREE.Mesh>(null);
@@ -173,13 +188,20 @@ export const AgentCore: React.FC<AgentCoreProps> = ({
         uniforms: {
           uTime: { value: 0 },
           uActivity: { value: stateConfig.activity },
+          uDetail: { value: ORB_QUALITY_CONFIGS[quality].streamDetail },
         },
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
 
-  const particleCount = performanceTier === 'low' ? 300 : 600;
+  // Round 5: the guard quality is authoritative for particle count.
+  // The old line read only the GLOBAL performanceTier, so when the
+  // guard stepped to minimal the core still rendered 600 particles —
+  // the guard's particle cut never reached the scene. Quality wins;
+  // the global low tier caps at reduced.
+  const particleCount =
+    quality === 'minimal' ? 150 : quality === 'reduced' ? 300 : performanceTier === 'low' ? 300 : 600;
   const positions = useMemo(() => {
     const pos = new Float32Array(particleCount * 3);
     for (let i = 0; i < particleCount; i++) {
@@ -198,6 +220,9 @@ export const AgentCore: React.FC<AgentCoreProps> = ({
 
     if (coreMaterial.uniforms.uTime) coreMaterial.uniforms.uTime.value = t;
     if (coreMaterial.uniforms.uActivity) coreMaterial.uniforms.uActivity.value = stateConfig.activity;
+    // Round 5: the quality prop can change after mount (the perf
+    // guard steps down live) — the uniform follows it every frame.
+    if (coreMaterial.uniforms.uDetail) coreMaterial.uniforms.uDetail.value = ORB_QUALITY_CONFIGS[quality].streamDetail;
 
     if (coreRef.current) {
         coreRef.current.rotation.y += 0.005;
@@ -283,16 +308,21 @@ export const AgentCore: React.FC<AgentCoreProps> = ({
           blending={THREE.AdditiveBlending}
         />
       </mesh>
-      <mesh ref={shell2Ref}>
-        <icosahedronGeometry args={[size * 1.48, 1]} />
-        <meshBasicMaterial
-          color={stateConfig.color}
-          wireframe={true}
-          transparent
-          opacity={0.22}
-          blending={THREE.AdditiveBlending}
-        />
-      </mesh>
+      {/* Round 5: at minimal quality the SECOND shell/ring drop —
+          the first shell and first ring always stay, so the orb keeps
+          its lattice and streams at every quality. */}
+      {quality !== 'minimal' && (
+        <mesh ref={shell2Ref}>
+          <icosahedronGeometry args={[size * 1.48, 1]} />
+          <meshBasicMaterial
+            color={stateConfig.color}
+            wireframe={true}
+            transparent
+            opacity={0.22}
+            blending={THREE.AdditiveBlending}
+          />
+        </mesh>
+      )}
 
       {/* 3b. Stream rings — tilted additive orbits, the visible
           "streams" circling the core. */}
@@ -306,16 +336,18 @@ export const AgentCore: React.FC<AgentCoreProps> = ({
           depthWrite={false}
         />
       </mesh>
-      <mesh ref={ring2Ref} rotation={[Math.PI / 1.8, -0.5, 0.3]}>
-        <torusGeometry args={[size * 1.78, size * 0.016, 8, 96]} />
-        <meshBasicMaterial
-          color="#00ffb3"
-          transparent
-          opacity={0.55}
-          blending={THREE.AdditiveBlending}
-          depthWrite={false}
-        />
-      </mesh>
+      {quality !== 'minimal' && (
+        <mesh ref={ring2Ref} rotation={[Math.PI / 1.8, -0.5, 0.3]}>
+          <torusGeometry args={[size * 1.78, size * 0.016, 8, 96]} />
+          <meshBasicMaterial
+            color="#00ffb3"
+            transparent
+            opacity={0.55}
+            blending={THREE.AdditiveBlending}
+            depthWrite={false}
+          />
+        </mesh>
+      )}
 
       {/* 4. Particle Cloud / Lattice — orbits OUTSIDE the core surface
           (see agentCoreParticleRadius). Previously buried inside it. */}

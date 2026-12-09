@@ -1,11 +1,15 @@
 /**
  * LIVE verification (not part of `npm test` — needs real network).
  * Runs the real NVKRuntime end to end, four prompts:
- *  1. "make a chess game" — verified offline template, must produce a
- *     real playable app artifact (type 'app').
- *  2. "build me a pomodoro timer app" — verified offline template
- *     (Dec 8: the live gateway truncated a pomodoro app mid-file in
- *     2 of 5 runs, so it builds offline now); must count down.
+ *  1. "3D holographic chess game where I can play the AI in a game
+ *     of chess" — round 5 smoke test (NvK, Dec 8 17:05 PT): must
+ *     GENERATE through the live gateway (split-first), never serve a
+ *     template — 3D holographic board (local three.js), AI opponent,
+ *     real app artifact (type 'app').
+ *  2. pomodoro timer — the OFFLINE fallback path (buildApp with
+ *     cloud off): the verified template must count down. The runtime
+ *     path with cloud on generates instead; that is covered by (1)
+ *     and (3), not here.
  *  3. "build me a habit tracker app" — novel prompt, must go through
  *     the live CODEXA gateway and produce a validated app artifact.
  *  4. "Research commercial solar in Texas and create a supporting
@@ -21,6 +25,7 @@ import { artifactRegistry } from '../src/nvk/artifacts/ArtifactRegistry';
 import { documentStore } from './DocumentStore';
 import { extractSearchQuery, significantTerms, isRelevant } from './researchReport';
 import { searchWeb } from '../lib/webSearch';
+import { buildApp } from './appBuilder';
 
 let failures = 0;
 const check = (name: string, ok: boolean, detail = '') => {
@@ -28,27 +33,31 @@ const check = (name: string, ok: boolean, detail = '') => {
   if (!ok) failures++;
 };
 
-// 1 — template build.
-const chess = await nvkRuntime.execute({ input: 'make a chess game', sessionId: 'verify-1' });
+// 1 — 3D holographic chess, GENERATED (round 5 smoke test).
+const chess = await nvkRuntime.execute({ input: '3D holographic chess game where I can play the AI in a game of chess', sessionId: 'verify-1' });
 console.log(`  chess: status=${chess.status} intent=${chess.intent} msg=${chess.message.slice(0, 120)}`);
 check('chess game completes', chess.status === 'complete', chess.message);
 const chessArt = artifactRegistry.getAllArtifacts().find((a) => a.title.toLowerCase().includes('chess'));
 check('chess game produces a real app artifact', !!chessArt && chessArt.type === 'app');
-check('chess app html is a complete playable file', !!chessArt && chessArt.content.includes('<!DOCTYPE html>') && chessArt.content.length > 5000);
-
-// 2 — pomodoro template build (deterministic, offline).
-const pomo = await nvkRuntime.execute({ input: 'build me a pomodoro timer app', sessionId: 'verify-2' });
-console.log(`  pomodoro: status=${pomo.status} intent=${pomo.intent} msg=${pomo.message.slice(0, 160)}`);
-check('pomodoro completes via the template', pomo.status === 'complete', pomo.message);
-const pomoArt = artifactRegistry.getAllArtifacts().find((a) => a.title.toLowerCase().includes('pomodoro'));
-check('pomodoro produces a real app artifact', !!pomoArt && pomoArt.type === 'app');
 check(
-  'pomodoro app is the verified template (offline)',
-  !!pomoArt && pomoArt.metadata?.engine === 'verified-template',
+  'chess game is GENERATED via the gateway (never a template)',
+  !!chessArt && chessArt.metadata?.engine === 'codexa-gateway' && (chessArt.metadata?.templateId as unknown) === null,
+  JSON.stringify(chessArt?.metadata),
 );
 check(
+  'chess app html is a complete generated file (3D + AI + rules)',
+  !!chessArt && chessArt.content.includes('<!DOCTYPE html>') && chessArt.content.length > 5000 &&
+    chessArt.content.includes('three-sandbox/three.module.min.js') && /checkmate/i.test(chessArt.content) &&
+    chessArt.content.includes('window.NVKChess') && /minimax|aiMove|computerMove|bestMove/i.test(chessArt.content),
+);
+
+// 2 — pomodoro OFFLINE fallback (cloud off): verified template, counts down.
+const pomoBuilt = await buildApp('build me a pomodoro timer app', { cloudEnabled: false });
+console.log(`  pomodoro (offline fallback): engine=${pomoBuilt.engine} title=${pomoBuilt.title}`);
+check('pomodoro completes via the offline template', pomoBuilt.engine === 'verified-template');
+check(
   'pomodoro app counts down from 25:00',
-  !!pomoArt && pomoArt.content.includes('25:00') && pomoArt.content.includes('NVKPomodoro'),
+  pomoBuilt.html.includes('25:00') && pomoBuilt.html.includes('NVKPomodoro'),
 );
 
 // 3 — novel build through the live gateway.

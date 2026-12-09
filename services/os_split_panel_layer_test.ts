@@ -96,6 +96,38 @@ check(
   app.includes("layoutType: 'tab'"),
 );
 
+// Round 5 (Dec 8, 2026): the round-4 fix stopped NEW pins in Split
+// mode, but pinnedPanelIds PERSIST in localStorage — a cluster saved
+// before round 4 still renders its stale floating overlays over the
+// tab bed in Split mode, and the live test's tab clicks hit the
+// overlay, not the tabs. The render must suppress them, not just
+// the pin path.
+check(
+  'round 5: Split mode suppresses floating overlays for panels already in the tab bed',
+  app.includes("effectiveWorkspaceMode === 'split' && !isUrlWindow") && app.includes('isUrlWindow'),
+  'no split-mode overlay suppression in the PinnedPanel render',
+);
+check(
+  'round 5: URL windows keep their overlay in Split mode (their only surface)',
+  app.includes('instanceId.split(\'::\').length >= 3'),
+);
+const commandLayer = readFileSync('components/spatial/NVKCommandLayer.tsx', 'utf8');
+check(
+  'round 5: console docks (not floats) in Split mode — it covered the NODES strip',
+  commandLayer.includes("workspaceMode === 'split'") && commandLayer.includes('isDeskMode'),
+  'isDeskMode still excludes split',
+);
+check(
+  'round 5: Split panel bed clears the dock (188px) so no content sits under it',
+  workspace2d.includes("workspaceMode !== 'immersive' && !isMobile ? 'pb-[188px]'"),
+  'the pb condition still excludes split mode',
+);
+check(
+  'round 5: grid card headers are clickable to focus the panel',
+  workspace2d.includes("updateConfig({ layoutType: 'single' })") && workspace2d.includes('Click to focus this panel'),
+  'grid headers still have no focus click target',
+);
+
 if (failures > 0) {
   console.error(`\n${failures} check(s) failed.`);
   process.exit(1);
