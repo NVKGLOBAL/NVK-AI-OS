@@ -18,6 +18,7 @@ import {
   getSavedAvatarId,
   saveAvatarId,
 } from './avatarLibrary';
+import { NvkProceduralFace } from './NvkAvatarFace';
 
 function baseUrl(): string {
   try {
@@ -27,6 +28,30 @@ function baseUrl(): string {
     /* not under Vite — fall through to the known base */
   }
   return '/NVK-AI-OS/';
+}
+
+/**
+ * One library thumb. Phase 2 (Dec 8, 2026): the WebP stills are not
+ * on GitHub (snapshot push is text-only), so on the live site every
+ * thumb 404s. A failed thumb renders the procedural face instead of
+ * a broken-image icon — the picker stays usable and every face stays
+ * pickable; the real stills appear once the binaries are uploaded.
+ */
+function AvatarThumb({ entry }: { entry: (typeof AVATAR_LIBRARY)[number] }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return <NvkProceduralFace label={`${entry.name} (procedural face)`} className="w-full aspect-square" />;
+  }
+  return (
+    <img
+      src={`${baseUrl()}${avatarLibraryPath(entry.file)}`}
+      alt={entry.name}
+      loading="lazy"
+      draggable={false}
+      onError={() => setFailed(true)}
+      className="w-full aspect-square object-cover"
+    />
+  );
 }
 
 export function AvatarFacePicker() {
@@ -70,13 +95,7 @@ export function AvatarFacePicker() {
                 isSelected ? 'border-emerald-400 ring-2 ring-emerald-400/60' : 'border-slate-700 hover:border-slate-500'
               }`}
             >
-              <img
-                src={`${baseUrl()}${avatarLibraryPath(entry.file)}`}
-                alt={entry.name}
-                loading="lazy"
-                draggable={false}
-                className="w-full aspect-square object-cover"
-              />
+              <AvatarThumb entry={entry} />
               <span className="absolute bottom-0 left-0 right-0 bg-black/70 text-[10px] leading-tight text-slate-200 px-1 py-0.5 truncate">
                 {entry.id}. {entry.name}
               </span>

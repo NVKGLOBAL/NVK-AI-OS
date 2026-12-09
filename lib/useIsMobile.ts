@@ -13,17 +13,29 @@ import { useState, useEffect } from 'react';
  * the UA string is not. A resize back past 768px now restores the
  * desktop layout, and no scroll or reload can flip it on its own.
  */
+/**
+ * Pure width predicate — the single breakpoint rule, testable without
+ * React. Width ONLY: no user-agent sniffing. The old hook OR-ed in a
+ * /Mobi|Android/i UA test that could never turn false, so a phone-UA
+ * browser stayed in the mobile layout after the viewport went back to
+ * desktop width, and a reload could not restore the desktop layout.
+ * Scrolling never changes the width, so it can never flip this.
+ */
+export function isMobileWidth(width: number, breakpoint = 768): boolean {
+  return width < breakpoint;
+}
+
 export function useIsMobile(breakpoint = 768): boolean {
   const [isMobile, setIsMobile] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
-      return window.innerWidth < breakpoint;
+      return isMobileWidth(window.innerWidth, breakpoint);
     }
     return false;
   });
 
   useEffect(() => {
     const handleResize = () => {
-      setIsMobile(window.innerWidth < breakpoint);
+      setIsMobile(isMobileWidth(window.innerWidth, breakpoint));
     };
     handleResize();
     window.addEventListener('resize', handleResize);

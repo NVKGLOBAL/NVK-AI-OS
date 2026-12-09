@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { AgentCoreState, GlyphInstance, GlyphToolDefinition } from '../../types';
 import { NVKSpaceBridge } from '../../integration/spaceBridge';
 import { useSystemState } from '../../context/SystemContext';
+import { reportOrbFps, ORB_QUALITY_CONFIGS, type OrbQuality } from '../../services/orbPerformance';
 
 interface JarvisDesktop3DProps {
   agentState: AgentCoreState;
@@ -289,8 +290,24 @@ export const JarvisDesktop3D: React.FC<JarvisDesktop3DProps> = ({
 
   // Dynamic performance scaling states
   const [localPerformanceTier, setLocalPerformanceTier] = useState<'low' | 'high'>(performanceTier === 'low' ? 'low' : 'high');
-  const [dpr, setDpr] = useState<number>(performanceTier === 'low' ? 0.75 : 1.25);
+  const [dpr, setDpr] = useState<number>(performanceTier === 'low' ? 0.75 : 1.0);
   const [fps, setFps] = useState<number>(60);
+  // #33 + #48 (Dec 8, 2026): the orb guard. The PerformanceScaler's
+  // FPS windows feed reportOrbFps; two windows under 15 FPS step the
+  // quality down (bloom/particles/DPR cut) and the monitor says so.
+  // The guard's DPR is authoritative while degraded — the scaler's
+  // own DPR steps only run at full quality.
+  const [perfQuality, setPerfQuality] = useState<OrbQuality>('full');
+  const handleFpsUpdate = (nextFps: number) => {
+    setFps(nextFps);
+    const state = reportOrbFps(nextFps);
+    if (state.quality !== perfQuality) {
+      setPerfQuality(state.quality);
+      const cfg = ORB_QUALITY_CONFIGS[state.quality];
+      setDpr(cfg.dpr);
+      setLocalPerformanceTier(state.quality === 'full' ? 'high' : 'low');
+    }
+  };
   // Visual/UX round (2026-11-27): the FPS/DPR/TIER chip is real telemetry
   // but it read as debug chrome on the hero stage — collapsed to one dot
   // + FPS, tap to expand the details.
@@ -305,7 +322,7 @@ export const JarvisDesktop3D: React.FC<JarvisDesktop3DProps> = ({
   // Sync with initial system performance tier changes
   useEffect(() => {
     setLocalPerformanceTier(performanceTier === 'low' ? 'low' : 'high');
-    setDpr(performanceTier === 'low' ? 0.75 : 1.25);
+    setDpr(performanceTier === 'low' ? 0.75 : 1.0);
     setTargetDistance(isMobile ? 25 : 20);
   }, [performanceTier, isMobile]);
 
@@ -419,6 +436,12 @@ export const JarvisDesktop3D: React.FC<JarvisDesktop3DProps> = ({
             <div>DPR: {dpr.toFixed(2)}x</div>
             <div className="w-px h-3 bg-white/10" />
             <div className="uppercase">TIER: {localPerformanceTier}</div>
+            {perfQuality !== 'full' && (
+              <>
+                <div className="w-px h-3 bg-white/10" />
+                <div className="uppercase text-amber-400">Reduced: {perfQuality} (FPS &lt; 15)</div>
+              </>
+            )}
           </>
         )}
       </button>
@@ -487,9 +510,9 @@ export const JarvisDesktop3D: React.FC<JarvisDesktop3DProps> = ({
 
         <Suspense fallback={<Html center><div className="text-white">Loading 3D...</div></Html>}>
           <PerformanceScaler 
-            onFpsUpdate={setFps} 
+            onFpsUpdate={handleFpsUpdate} 
             onDprUpdate={handleDprUpdate} 
-            initialDpr={performanceTier === 'low' ? 0.75 : 1.25}
+            initialDpr={performanceTier === 'low' ? 0.75 : 1.0}
           />
           <CanvasResizeHandler />
           <ThrottledRenderer isTabVisible={isTabVisible} />
@@ -504,7 +527,7 @@ export const JarvisDesktop3D: React.FC<JarvisDesktop3DProps> = ({
           {/* Visual round (2026-11-27): fog + a faint grid floor give the
               stage depth — the orb reads against space, not a black box. */}
           <fog attach="fog" args={['#020617', 18, 55]} />
-          <Stars radius={100} depth={50} count={localPerformanceTier === 'low' ? 150 : 3000} factor={4} saturation={0} fade speed={1} />
+          <Stars radius={100} depth={50} count={localPerformanceTier === 'low' ? 150 : 1500} factor={4} saturation={0} fade speed={1} />
           {localPerformanceTier !== 'low' ? (
             <Environment preset="city" />
           ) : (
@@ -518,9 +541,14 @@ export const JarvisDesktop3D: React.FC<JarvisDesktop3DProps> = ({
               default Split view. Retest #13 (2026-11-23): the stage is
               only 32vh tall and the camera sits at distance 20, so the
               default size-1.0 orb was a ~35px dot the tester could not
-              see or click. Size 2.5 makes it ~90px in the stage — clearly
-              visible and clickable — while staying well inside the glyph
-              orbit (radius 8). */}
+              see or click. Size 2.5 makes it ~60-95px in the stage
+              (diameter 5 units at distance 20, fov 50 — 27% of stage
+              height), clearly visible and clickable, while staying
+              well inside the glyph orbit (radius 8). Phase 2 (Dec 8,
+              2026): this only holds because AgentCore scales
+              pulse-only now — the old `size * pulse` scale made the
+              effective radius size^2 (6.25), ~67% of stage height,
+              and buried the shells/rings/particles. See agentCoreRadii. */}
           <AgentCore state={agentState} size={2.5} onOrbClick={onOrbClick} />
 
           {activeGlyphs.map((glyph, index) => (

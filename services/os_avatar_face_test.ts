@@ -28,9 +28,12 @@
  *      references anywhere in the avatar files) and asset paths go
  *      through BASE_URL (the live site is served from /NVK-AI-OS/,
  *      so a bare /avatar/... path 404s);
- *  (5) graceful degradation: if the still itself 404s (media not
- *      deployed yet), the whole face hides instead of showing a
- *      broken-image icon over the glowing core;
+ *  (5) graceful degradation, PHASE 2: the WebP stills are NOT on
+ *      GitHub (snapshot push is text-only), so on the live site every
+ *      still 404s — a failed still now renders the designed
+ *      procedural SVG face (bundled in the code, can never 404)
+ *      instead of hiding the face or showing a broken-image icon;
+ *      the picker thumbs fall back the same way;
  *  (6) ANIMATION v2 — the face carries real procedural motion:
  *      idle bob, working fast bob + spinning ring, still = no motion;
  *      the keyframes exist in index.css and the face applies exactly
@@ -110,10 +113,27 @@ check('picker references no .mp4 files', !pickerSrc.includes('.mp4'));
 check('no .mp4 anywhere under public/avatar/', !readdirSync('public/avatar', { recursive: true }).some((f) => String(f).endsWith('.mp4')));
 check('still image is always mounted underneath', faceSrc.includes('<img') && faceSrc.includes('AVATAR_STILL'));
 check('asset paths use BASE_URL (live site is /NVK-AI-OS/)', faceSrc.includes('import.meta.env.BASE_URL'));
-// 5 — graceful degradation: if the still itself 404s (media not
-// deployed yet), the whole face hides instead of showing a
-// broken-image icon over the glowing core.
-check('still-image failure hides the face (no broken-image icon)', faceSrc.includes('stillFailed') && faceSrc.includes('if (stillFailed) return null') && faceSrc.includes('onError={() => setStillFailed(true)}'));
+// 5 — graceful degradation, PHASE 2 (Dec 8, 2026): the 21 WebPs are
+// NOT on GitHub (snapshot push is text-only), so on the live site
+// every still 404s and the old code hid the whole face — the "avatar
+// is the face of the OS" read as no face at all. A failed still now
+// renders the designed procedural face (inline SVG, bundled in the
+// code, can never 404) instead of hiding or showing a broken-image
+// icon. Hiding is the last resort only, and the SVG cannot fail, so
+// no hide path remains.
+check('still-image failure renders the procedural fallback face, never a blank hole', faceSrc.includes('stillFailed') && faceSrc.includes('<NvkProceduralFace') && !faceSrc.includes('if (stillFailed) return null') && faceSrc.includes('onError={() => setStillFailed(true)}'));
+check('procedural fallback is a real face (NVK lettermark, visor eyes, headphones)', faceSrc.includes('>NVK<') && faceSrc.includes('visor eyes') && faceSrc.includes('headphone band') && faceSrc.includes('headphone ear cups'));
+check('procedural fallback is inline SVG (no external asset to 404)', faceSrc.includes('export function NvkProceduralFace') && faceSrc.includes('<svg') && faceSrc.includes('viewBox="0 0 200 200"'));
+{
+  const start = faceSrc.indexOf('export function NvkProceduralFace');
+  const end = faceSrc.indexOf('export const AVATAR_STILL', start);
+  const fallbackSrc = start >= 0 && end > start ? faceSrc.slice(start, end) : '';
+  check('procedural fallback references no image file or URL', fallbackSrc.length > 0 && !fallbackSrc.includes('.webp') && !fallbackSrc.includes('.mp4') && !fallbackSrc.includes('http') && !fallbackSrc.includes('<img'));
+  check('procedural fallback uses Flower of Life arcs only (no banned geometry)', fallbackSrc.includes('Flower of Life') && !fallbackSrc.includes('hexagram') && !fallbackSrc.includes('Star of David') && !fallbackSrc.includes('triangle-infinity'));
+  check('procedural fallback gradient ids are per-instance (no collisions across 20 thumbs)', fallbackSrc.includes('useId'));
+}
+check('procedural fallback keeps the mode motion (same bob/ring as the still)', faceSrc.includes('<NvkProceduralFace') && faceSrc.includes('imgMotion'));
+check('picker thumbs fall back to the procedural face on error', pickerSrc.includes('NvkProceduralFace') && pickerSrc.includes('onError') && pickerSrc.includes('AvatarThumb'));
 
 // 6 — ANIMATION v2: real procedural motion, not a relabelled still.
 // Idle = slow bob/breathe; working = fast bob + spinning ring;

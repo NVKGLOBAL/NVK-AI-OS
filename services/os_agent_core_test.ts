@@ -22,7 +22,7 @@
  * (also wired into `npm test`.)
  */
 import { readFileSync } from 'node:fs';
-import { agentCoreParticleRadius } from '../components/three/AgentCore';
+import { agentCoreParticleRadius, agentCoreRadii } from '../components/three/AgentCore';
 
 let failures = 0;
 const check = (name: string, ok: boolean, detail = '') => {
@@ -96,6 +96,36 @@ for (const size of [0.5, 1.0, 2.5, 4.0]) {
 }
 check('particle shell always orbits outside the core (size < r < 1.6x size)', radiusOk);
 
+// Phase 2 (Dec 8, 2026): the round-3 shell fix was defeated by a
+// pre-existing double scale — geometry radius `size` x a `size *
+// pulse` mesh scale made the effective core radius size^2 (6.25 in
+// Split mode), so the shells, rings and particles round 3 moved
+// outside were buried INSIDE the opaque core again. The composed
+// radii must keep everything outside the core at the worst-case
+// pulse (1.06), at every size.
+let composedOk = true;
+let composedDetail = '';
+for (const size of [0.5, 1.0, 2.5, 4.0]) {
+  const r = agentCoreRadii(size, 1.06);
+  const ok =
+    r.core === size * 1.06 &&
+    r.particleMin > r.core &&
+    r.particleMax > r.core &&
+    r.shell1 > r.core &&
+    r.shell2 > r.core &&
+    r.ring1 > r.core &&
+    r.ring2 > r.core &&
+    r.atmosphere > r.core;
+  if (!ok) {
+    composedOk = false;
+    composedDetail = `size ${size}: ${JSON.stringify(r)}`;
+  }
+}
+check('composed radii keep particles, shells, rings and atmosphere outside the core at max pulse', composedOk, composedDetail);
+const split = agentCoreRadii(2.5, 1.06);
+console.log(`  Split-mode (size 2.5, max pulse) effective radii: core ${split.core.toFixed(2)}, particles ${split.particleMin.toFixed(2)}–${split.particleMax.toFixed(2)}, shells ${split.shell1.toFixed(2)}/${split.shell2.toFixed(2)}, rings ${split.ring1.toFixed(2)}/${split.ring2.toFixed(2)}`);
+check('Split-mode core is size 2.5, not size^2 6.25 (no double scale)', Math.abs(agentCoreRadii(2.5, 1).core - 2.5) < 1e-9, `core ${agentCoreRadii(2.5, 1).core}`);
+
 // The fix markers must be in the shipped source, not just in this test.
 const src = readFileSync('components/three/AgentCore.tsx', 'utf8');
 check('core uses the custom shader, not a flat basic material', src.includes('AGENT_CORE_FRAGMENT_SHADER') && src.includes('<primitive object={coreMaterial} attach="material" />'));
@@ -105,6 +135,9 @@ check('particle radius scales with core size', src.includes('agentCoreParticleRa
 check('two lattice shells are present and counter-rotating', src.includes('shell2Ref') && src.includes('rotation.y -= 0.003'));
 check('stream rings orbit the core', src.includes('torusGeometry') && src.includes('ring1Ref'));
 check('atmosphere is bright enough to read as glow', src.includes('opacity={0.45}'));
+check('core mesh scale is pulse-only (no size^2 double scale)', src.includes('meshRef.current.scale.setScalar(pulse)') && !src.includes('setScalar(size * pulse)'));
+check('atmosphere scale is pulse-only (no size^2 double scale)', src.includes('atmosphereRef.current.scale.setScalar(1.35 * pulse)') && !src.includes('setScalar(size * 1.35 * pulse)'));
+check('composed radii helper is exported and used by the test', src.includes('export function agentCoreRadii'));
 
 if (failures > 0) {
   console.error(`\n${failures} check(s) failed.`);

@@ -656,8 +656,16 @@ export const Workspace2D: React.FC<Workspace2DProps> = ({
                         key={nodeId}
                         onClick={() => setActive2dNodeId(nodeId)}
                         className={`px-2.5 py-1 font-mono text-[9px] uppercase tracking-wider border rounded flex items-center gap-1.5 select-none transition-colors cursor-pointer whitespace-nowrap ${
-                          isSelected 
-                            ? `bg-${themeClasses.accent}-500/10 ${themeClasses.borderActive} ${themeClasses.text} ${config.lowLagMode ? '' : themeClasses.shadow} font-semibold`
+                          isSelected
+                            // Phase 2 (Dec 8, 2026): the old selected-tab
+                            // background was built at runtime from the
+                            // accent name, so Tailwind never generated
+                            // the class and the selected tab had NO
+                            // highlight — a tap that switched the panel
+                            // looked like nothing happened.
+                            // themeClasses.bgActive is the static
+                            // literal for the same tint.
+                            ? `${themeClasses.bgActive} ${themeClasses.borderActive} ${themeClasses.text} ${config.lowLagMode ? '' : themeClasses.shadow} font-semibold`
                             : 'bg-slate-900/40 border-slate-800 text-slate-500 hover:text-slate-300'
                         }`}
                       >

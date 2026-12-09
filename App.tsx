@@ -1245,6 +1245,26 @@ export const App: React.FC = () => {
       setFocusedPanelId(instanceId);
       return;
     }
+    // Phase 2 (Dec 8, 2026): in Split mode the bottom viewer IS the
+    // panel surface (tab bed, "Zero Overlapping Clutter"). Pinning a
+    // floating overlay here (850px x 750px at top 80px, z-1050) covers
+    // the node strip AND the tab bar beneath it — the live test found
+    // the APP PREVIEW button twice covered by other panels, and tab
+    // taps landing on the overlay instead of the tabs, so the tabs
+    // "did not switch panels". In split mode an open just selects the
+    // node in the tab bed; the floating overlay is reserved for
+    // explicit Pin actions (handlePinPanel) and the other modes. URL
+    // windows keep the pin path — the tab bed keys on nodes, not URL
+    // instances, so an overlay is their only surface.
+    if (!initialUrl && effectiveWorkspaceMode === 'split') {
+      updateActiveCluster({
+        nodes,
+        openNodeIds: [...new Set([...activeCluster.openNodeIds, node.id])],
+      });
+      setActive2dNodeId(node.id);
+      addEchoMessage(AgentName.SystemControl, `Deploying ${panelId} instance to operational interface.`, 'text-cyan-400');
+      return;
+    }
     updateActiveCluster({
       nodes,
       openNodeIds: [...new Set([...activeCluster.openNodeIds, node.id])],
@@ -1252,7 +1272,7 @@ export const App: React.FC = () => {
     });
     setFocusedPanelId(instanceId);
     addEchoMessage(AgentName.SystemControl, `Deploying ${panelId} instance to operational interface.`, 'text-cyan-400');
-  }, [activeCluster, activeClusterId, updateActiveCluster, addEchoMessage]);
+  }, [activeCluster, activeClusterId, updateActiveCluster, addEchoMessage, effectiveWorkspaceMode]);
 
   // Slice 3: the panel bus bridge. The bus validates every panel command
   // (dead/unknown/blocked) and delegates the actual windowing to the real
@@ -2222,9 +2242,11 @@ const mockShatterpointData = {
 
                 {/* NVK avatar face, compact (Dec 8, 2026): the same face
                     as the immersive orb, sized to the split-stage core
-                    (~90px). Idle video when idle, working video while a
-                    task runs, still image as fallback. Pointer-events
-                    none so orb taps still reach the canvas. */}
+                    (~90px). Procedural CSS motion for idle/working;
+                    the still image when its WebP is deployed, the
+                    procedural SVG face when it 404s (Phase 2).
+                    Pointer-events none so orb taps still reach the
+                    canvas. */}
                 <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20 pointer-events-none">
                   <NvkAvatarFace
                     size="compact"

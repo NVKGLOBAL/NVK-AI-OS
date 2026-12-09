@@ -36,10 +36,22 @@
  * worse than no face. The orb glow behind it still reads as one
  * living AI.
  *
+ * PHASE 2 (Dec 8, 2026) — the stills are NOT on GitHub (snapshot
+ * push is text-only, the 21 WebPs are untracked local files), so on
+ * the live site every face 404s and the face hid everywhere — the
+ * "avatar is the face of the OS" read as no face at all. Hiding is
+ * now the LAST resort: when the still cannot load, the face renders
+ * NvkProceduralFace instead — a designed inline-SVG face (NVK
+ * lettermark, visor eyes, headphones, green glow) bundled in the
+ * code itself, so it can never 404. It is labelled honestly as a
+ * procedural face, not the armor still. The binary upload (NvK's
+ * hands, ~2 min GitHub web upload) is still what puts the real
+ * armor image live; until then the OS wears the procedural face.
+ *
  * Asset paths go through import.meta.env.BASE_URL: the live site is
  * served from /NVK-AI-OS/, so a bare /avatar/... path would 404.
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import type { NVKOrbState } from '../../types';
 import {
   AVATAR_FACE_CHANGED_EVENT,
@@ -49,6 +61,61 @@ import {
 } from './avatarLibrary';
 
 export type AvatarMode = 'idle' | 'working' | 'still';
+
+/**
+ * The procedural fallback face (Phase 2, Dec 8, 2026): a designed
+ * inline-SVG face that ships INSIDE the bundle, so it can never 404
+ * the way the WebP stills do on the live site (binaries are not on
+ * GitHub). It is a real face, not a broken image and not a blank
+ * hole: dark face plate, glowing green visor eyes, the NVK
+ * lettermark, headphone band + ear cups, gold accent tick — the same
+ * visual language as the approved armor avatar (green glow, NVK
+ * letters, headphones). Sacred geometry: faint Flower of Life arcs
+ * only — never a hexagram, never the triangle-infinity mark. The
+ * letters NVK are the only text. Gradient ids are per-instance
+ * (useId) so twenty picker thumbs + the stage faces never collide.
+ */
+export function NvkProceduralFace({ className = '', label = 'NVK' }: { className?: string; label?: string }) {
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+  const bgId = `nvkFaceBg-${uid}`;
+  const glowId = `nvkFaceGlow-${uid}`;
+  return (
+    <svg viewBox="0 0 200 200" className={className} role="img" aria-label={label}>
+      <defs>
+        <radialGradient id={bgId} cx="50%" cy="42%" r="65%">
+          <stop offset="0%" stopColor="#0f2a1e" />
+          <stop offset="55%" stopColor="#071018" />
+          <stop offset="100%" stopColor="#020617" />
+        </radialGradient>
+        <linearGradient id={glowId} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#00ffb3" />
+          <stop offset="100%" stopColor="#10b981" />
+        </linearGradient>
+      </defs>
+      {/* face plate */}
+      <circle cx="100" cy="100" r="96" fill={`url(#${bgId})`} />
+      <circle cx="100" cy="100" r="96" fill="none" stroke={`url(#${glowId})`} strokeWidth="3" opacity="0.9" />
+      {/* faint Flower of Life arcs */}
+      <g fill="none" stroke="#00ffb3" strokeWidth="1" opacity="0.18">
+        <circle cx="100" cy="100" r="62" />
+        <circle cx="100" cy="76" r="30" />
+        <circle cx="100" cy="124" r="30" />
+      </g>
+      {/* headphone band */}
+      <path d="M 34 108 A 66 66 0 0 1 166 108" fill="none" stroke="#0ea5e9" strokeWidth="10" strokeLinecap="round" opacity="0.95" />
+      {/* headphone ear cups */}
+      <rect x="22" y="96" width="22" height="44" rx="10" fill="#0f172a" stroke="#22d3ee" strokeWidth="2.5" />
+      <rect x="156" y="96" width="22" height="44" rx="10" fill="#0f172a" stroke="#22d3ee" strokeWidth="2.5" />
+      {/* visor eyes */}
+      <rect x="58" y="82" width="30" height="10" rx="5" fill="#00ffb3" />
+      <rect x="112" y="82" width="30" height="10" rx="5" fill="#00ffb3" />
+      {/* NVK lettermark — the only text */}
+      <text x="100" y="138" textAnchor="middle" fontFamily="Arial, Helvetica, sans-serif" fontWeight="800" fontSize="34" letterSpacing="4" fill="#ecfdf5">NVK</text>
+      {/* gold accent tick */}
+      <rect x="88" y="152" width="24" height="4" rx="2" fill="#d4a017" opacity="0.9" />
+    </svg>
+  );
+}
 
 /**
  * The live site is served from /NVK-AI-OS/ (vite base). Under Vite,
@@ -123,12 +190,6 @@ export function NvkAvatarFace({ mode, size = 'stage', avatarId }: NvkAvatarFaceP
     setStillFailed(false);
   }, [entry.id]);
 
-  // Dec 8, 2026: if the still image itself cannot load (media files
-  // not deployed yet), hide the whole face — a broken-image icon over
-  // the glowing core would be worse than no face. The orb glow behind
-  // it still reads as one living AI.
-  if (stillFailed) return null;
-
   const sizeCls =
     size === 'compact'
       ? 'w-[76px] h-[76px]'
@@ -159,6 +220,29 @@ export function NvkAvatarFace({ mode, size = 'stage', avatarId }: NvkAvatarFaceP
       ? '0 0 54px rgba(16,185,129,0.75), 0 0 110px rgba(0,255,179,0.4)'
       : '0 0 42px rgba(16,185,129,0.55), 0 0 90px rgba(0,255,179,0.25)';
 
+  // Dec 8, 2026 (Phase 2): if the still image itself cannot load
+  // (the WebP stills are not on GitHub — snapshot push is text-only),
+  // render the designed procedural face instead of hiding. A
+  // broken-image icon over the glowing core would be worse than no
+  // face, and a blank hole where the face of the OS belongs is worse
+  // than the procedural face. Hiding survives only as the last
+  // resort — and the inline SVG cannot 404, so there is no path left
+  // that hides the face.
+  const faceContent = stillFailed ? (
+    <NvkProceduralFace
+      label={`NVK — ${entry.name} (procedural face)`}
+      className={`absolute inset-0 w-full h-full ${imgMotion}`}
+    />
+  ) : (
+    <img
+      src={avatarFaceSrc(entry.id)}
+      alt="NVK"
+      draggable={false}
+      onError={() => setStillFailed(true)}
+      className={`absolute inset-0 w-full h-full object-cover ${imgMotion}`}
+    />
+  );
+
   return (
     <div
       className={`relative ${sizeCls} rounded-full overflow-hidden pointer-events-none select-none`}
@@ -167,14 +251,10 @@ export function NvkAvatarFace({ mode, size = 'stage', avatarId }: NvkAvatarFaceP
       aria-label={`NVK — ${entry.name}`}
     >
       {/* Face still (library pick): the face, in every mode, until armor videos exist.
-          Procedural CSS motion makes idle/working real — see header. */}
-      <img
-        src={avatarFaceSrc(entry.id)}
-        alt="NVK"
-        draggable={false}
-        onError={() => setStillFailed(true)}
-        className={`absolute inset-0 w-full h-full object-cover ${imgMotion}`}
-      />
+          Procedural CSS motion makes idle/working real — see header.
+          If the still 404s, the procedural face above wears the same
+          motion and ring instead of leaving a hole. */}
+      {faceContent}
       {/* Green ring: the face sits inside the glowing core. Spins while
           working, breathes while idle, holds while still. */}
       <div className={`absolute inset-0 rounded-full border-2 ${ringMotion}`} aria-hidden="true" />

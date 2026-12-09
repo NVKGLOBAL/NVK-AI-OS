@@ -52,10 +52,24 @@
  * relevant sources remain. Zero relevant sources = an honest failure,
  * never an off-topic report. Re-running the same topic UPDATES the
  * existing document instead of creating a duplicate .md entry.
+ *
+ * PHASE 2 (Dec 8, 2026) — the duplicate came BACK live in round 4:
+ * a second run of the same prompt created a SECOND same-named .md
+ * entry (2.44 KB + 2.54 KB). Root cause, proven by repro: the
+ * update-by-title key IS the display title, built from the RAW
+ * prompt — case-sensitive, framing-sensitive, truncated at 57
+ * chars. A byte-identical re-run updates (same id, one doc); a
+ * re-run differing by ONE character ("Research…" vs "research…")
+ * builds a different title and a second document. Fix: match by
+ * researchTopicKey (canonical subject, case/framing-insensitive),
+ * keep exact-title matching for legacy docs, and delete superseded
+ * same-report / same-filename docs on write, so the listing returns
+ * to ONE entry. The live duplicate is only proven gone by running
+ * the same prompt twice in a real browser — see the test below.
  */
 
 import { searchWeb, type WebSearchResult } from '../lib/webSearch';
-import { documentStore } from './DocumentStore';
+import { documentStore, documentDownload, type StoredDocument } from './DocumentStore';
 import { CODEXA_GENERATE_ENDPOINT, GATEWAY_TIMEOUT_MS } from './appBuilder';
 
 export type ResearchAnalysisEngine = 'codexa-gateway' | 'extractive-fallback';
@@ -141,6 +155,36 @@ export function extractSearchQuery(topic: string): string {
   return q.length >= 2 ? q : (topic || '').trim();
 }
 
+/**
+ * Canonical dedupe key for a research topic — the SUBJECT, not the raw
+ * prompt. Dec 8, 2026 (Phase 2, live round 4): the re-run dedupe keyed
+ * on the display title, which is built from the RAW prompt —
+ * case-sensitive, framing-sensitive, truncated at 57 chars. A re-run
+ * that differed by ONE character ("Research…" vs "research…") produced
+ * a different title and a SECOND same-named .md entry in File System
+ * (2.44 KB + 2.54 KB live), even though the update-by-title code was
+ * deployed and working for byte-identical prompts (proven in the
+ * repro: identical re-run updates, one-letter case change duplicates).
+ * The key strips the imperative framing AND the case/punctuation, so
+ * any rephrasing of the same subject updates the one document.
+ * Returns '' when nothing alphanumeric survives (degenerate topic) —
+ * the caller then falls back to exact-title matching.
+ */
+export function researchTopicKey(topic: string): string {
+  let s = extractSearchQuery(topic).toLowerCase();
+  // Trailing report framing extractSearchQuery does not cover ("and
+  // write me a report", "and send me a summary").
+  s = s.replace(/\s+and\s+(write|create|give|send|show|make|produce|generate|prepare)\b.*$/, '');
+  s = s.replace(
+    /\b(write|create|make|produce|generate|prepare)\s+(me\s+)?(a\s+)?(supporting\s+)?(document|report|brief|summary|memo|dossier|write[- ]?up)\b.*$/,
+    '',
+  );
+  s = s.replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
+  if (s.length > 0) return s;
+  const raw = (topic || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
+  return raw;
+}
+
 /** The load-bearing words of a query: lowercase tokens, no stopwords. */
 export function significantTerms(query: string): string[] {
   const words = query
@@ -215,13 +259,91 @@ export function isRelevant(result: WebSearchResult, terms: string[]): boolean {
 export function filterRelevant(
   results: WebSearchResult[],
   terms: string[],
-): { kept: WebSearchResult[]; dropped: WebSearchResult[] } {
+): { kept: WebSearchResult[]; dropped: WebSearchResult[]; flagged: { result: WebSearchResult; reason: string }[] } {
   const kept: WebSearchResult[] = [];
   const dropped: WebSearchResult[] = [];
+  const flagged: { result: WebSearchResult; reason: string }[] = [];
   for (const r of results) {
+    const flag = flagNonEvidence(r, terms);
+    if (flag) {
+      flagged.push({ result: r, reason: flag });
+      dropped.push(r);
+      continue;
+    }
     (isRelevant(r, terms) ? kept : dropped).push(r);
   }
-  return { kept, dropped };
+  return { kept, dropped, flagged };
+}
+
+/**
+ * Rank on-topic results by topical fit, best first. The old pipeline
+ * kept search-rank order: a generic "Solar power in the United States"
+ * could outrank the exact "Solar power in Texas" article, and the
+ * round-4 doc still cited tangential people + a wind farm as solar
+ * evidence. Score (title hits weighted 2, snippet 1) decides; the
+ * original search order only breaks ties, so the most topical source
+ * is cited first and the generic ones fall to the back.
+ */
+export function rankByTopicalFit(results: WebSearchResult[], terms: string[]): WebSearchResult[] {
+  // Scope-anchor bonus: the query's LAST significant term is usually
+  // the scope ("Texas" in "commercial solar in Texas", "California"
+  // in "commercial EV charging in California"). A source that matches
+  // it is about the right place/topic; a generic source that matches
+  // only the common terms is not. +1.5 breaks the tie between a
+  // Texas-specific project and a generic US article that otherwise
+  // score the same.
+  const anchor = terms.length > 0 ? terms[terms.length - 1] : '';
+  return results
+    .map((r, i) => {
+      const scored = scoreResultRelevance(r, terms);
+      const anchorBonus = anchor && scored.matched.includes(anchor) ? 1.5 : 0;
+      return { r, i, score: scored.score + anchorBonus };
+    })
+    .sort((a, b) => b.score - a.score || a.i - b.i)
+    .map((x) => x.r);
+}
+
+const PERSON_ROLE_WORDS =
+  /\b(singer|songwriter|musician|actor|actress|politician|footballer|founder|author|novelist|artist|painter|chef|athlete|comedian|director|producer)\b/i;
+const BIO_MARKERS = /\b(born|is an?|was an?)\b/i;
+
+/**
+ * #43 — a result that is not evidence for the topic, even when it
+ * passes the >=2-term filter. Two shapes the live Texas doc actually
+ * shipped:
+ *   - wind farm: the query is about solar, the result is about wind
+ *     energy ("wind farm", "wind power") — a different energy source
+ *     presented as solar context;
+ *   - person profile: the title is a person's name with no query term
+ *     in it and the snippet is a biography ("born …", "is an American
+ *     singer …") — a person, not a solar source.
+ * Returns the flag reason, or null when the result is usable evidence.
+ * Only fires on clear signals; a solar researcher whose bio mentions
+ * solar in the title is not flagged (title-term check), and a wind
+ * result for a wind query is not flagged (the terms check).
+ */
+export function flagNonEvidence(result: WebSearchResult, terms: string[]): string | null {
+  const title = (result.title || '').trim();
+  const snippet = (result.snippet || '').trim();
+  const hay = `${title} ${snippet}`.toLowerCase();
+  const titleTerms = significantTerms(title);
+  const titleHasTerm = terms.some((t) => titleTerms.includes(t) || termMatches(` ${title.toLowerCase()} `, t));
+  // Wind (or another energy source) for a solar query.
+  if (terms.includes('solar') && /\bwind\s+(farm|power|energy|turbine|generation)\b/i.test(hay)) {
+    return 'wind-farm';
+  }
+  if (terms.includes('solar') && /\b(hydroelectric|nuclear|coal-fired)\b/i.test(title.toLowerCase())) {
+    return 'off-topic-energy';
+  }
+  // Person profile: a name-like title, no query term in it, bio snippet.
+  const nameLike = /^[A-Z][a-z]+(?:\s+[A-Z][a-z'.-]+){1,3}$/.test(title);
+  if (nameLike && !titleHasTerm && BIO_MARKERS.test(snippet) && PERSON_ROLE_WORDS.test(snippet)) {
+    return 'person-profile';
+  }
+  if (nameLike && !titleHasTerm && /\bborn\s+(in|on)\b/i.test(snippet)) {
+    return 'person-profile';
+  }
+  return null;
 }
 
 function sourcesSection(results: WebSearchResult[]): string {
@@ -286,7 +408,7 @@ export async function runResearchReport(
   const outcome = await searchFn(searchQuery);
   const gathered: WebSearchResult[] = [...outcome.results];
   const sourcesUsed = [...outcome.sourcesUsed];
-  let { kept, dropped } = filterRelevant(gathered, terms);
+  let { kept, dropped, flagged } = filterRelevant(gathered, terms);
   let refinedQuery: string | null = null;
   // Too few on-topic sources? Re-query once, dropping the leading
   // modifier term ("commercial solar in Texas" -> "solar in Texas"):
@@ -305,8 +427,13 @@ export async function runResearchReport(
     for (const s of second.sourcesUsed) {
       if (!sourcesUsed.includes(s)) sourcesUsed.push(s);
     }
-    ({ kept, dropped } = filterRelevant(gathered, terms));
+    ({ kept, dropped, flagged } = filterRelevant(gathered, terms));
   }
+  // #43: rank the kept sources by topical fit, best first — the
+  // report cites the most on-topic sources, not the search engine's
+  // top-10 order. Flagged non-evidence (people profiles, wind farms)
+  // was already dropped by filterRelevant above.
+  kept = rankByTopicalFit(kept, terms);
   const results = kept.slice(0, MAX_SOURCES);
   if (results.length === 0) {
     steps.push({
@@ -327,6 +454,7 @@ export async function runResearchReport(
     detail:
       `${results.length} on-topic source(s) for "${searchQuery}" from ${sourcesUsed.join(', ') || 'web search'}` +
       (dropped.length > 0 ? ` — ${dropped.length} off-topic result(s) dropped` : '') +
+      (flagged.length > 0 ? ` (${flagged.map((f) => f.reason).join(', ')} excluded as non-evidence)` : '') +
       (refinedQuery ? ` (refined search "${refinedQuery}" used)` : ''),
   });
   evidence.push({
@@ -385,8 +513,9 @@ export async function runResearchReport(
   const relevanceNote =
     `Relevance: ${results.length} of ${gathered.length} gathered source(s) were on-topic for "${searchQuery}"` +
     (dropped.length > 0 ? `; ${dropped.length} off-topic result(s) dropped` : '') +
+    (flagged.length > 0 ? `; ${flagged.length} non-evidence result(s) excluded (${flagged.map((f) => f.reason).join(', ')})` : '') +
     (refinedQuery ? ` (refined search "${refinedQuery}" used)` : '') +
-    '.';
+    '. Sources are ranked by topical fit, best first.';
   const content =
     `# ${title}\n\n` +
     `Researched ${new Date(startedAt).toISOString().slice(0, 10)} · ${results.length} source(s) · 3 steps (gather → analyze → write).\n\n` +
@@ -396,11 +525,41 @@ export async function runResearchReport(
     `## Sources\n\n${sourcesSection(results)}\n`;
   // Re-running the same topic UPDATES the existing document instead of
   // creating a duplicate .md entry (live round 3 found two same-named
-  // entries, 2.1 KB and 2.54 KB).
-  const existing = await documentStore.getDocumentByTitle(title);
+  // entries, 2.1 KB and 2.54 KB). Phase 2 (Dec 8): the match is by the
+  // canonical topic key, NOT the display title — the title is built
+  // from the raw prompt, so a re-run differing by one character of
+  // case or framing produced a different title and a second entry
+  // live in round 4 (2.44 KB + 2.54 KB) even though update-by-title
+  // worked for byte-identical prompts. Legacy docs (written before
+  // the key existed) are still matched by exact title. When several
+  // same-report docs are found (the round-3/4 leftovers), the newest
+  // is updated and the rest are deleted — same subject, superseded
+  // content — as is any other doc sharing this report's download
+  // filename, so the File System listing goes back to ONE entry.
+  const topicKey = researchTopicKey(q);
+  const candidates: StoredDocument[] = [];
+  if (topicKey) {
+    for (const d of await documentStore.getDocumentsByTopicKey(topicKey)) {
+      if (!candidates.some((c) => c.id === d.id)) candidates.push(d);
+    }
+  }
+  const byTitle = await documentStore.getDocumentByTitle(title);
+  if (byTitle && !candidates.some((c) => c.id === byTitle.id)) candidates.push(byTitle);
+  const existing = candidates[0];
+  // The title is refreshed to the newest run's wording (same subject,
+  // fresh phrasing) — the key, not the title, is the identity.
   const doc = existing
-    ? await documentStore.updateDocument(existing.id, { content })
-    : await documentStore.createDocument({ title, content });
+    ? await documentStore.updateDocument(existing.id, { title, content, ...(topicKey ? { topicKey } : {}) })
+    : await documentStore.createDocument({ title, content, ...(topicKey ? { topicKey } : {}) });
+  const superseded = new Set(candidates.slice(1).map((d) => d.id));
+  const fileName = documentDownload(doc).filename;
+  for (const d of await documentStore.listDocuments()) {
+    if (d.id !== doc.id && documentDownload(d).filename === fileName) superseded.add(d.id);
+  }
+  let removedDuplicates = 0;
+  for (const id of superseded) {
+    if (await documentStore.deleteDocument(id)) removedDuplicates++;
+  }
   // Verify the write by reading it back — a document that cannot be
   // read back is a failed step, not a success.
   const readBack = await documentStore.getDocument(doc.id);
@@ -411,7 +570,7 @@ export async function runResearchReport(
   steps.push({
     name: 'write',
     status: 'done',
-    detail: `document ${doc.id} saved and read back${existing ? ' (updated existing document, no duplicate)' : ''}`,
+    detail: `document ${doc.id} saved and read back${existing ? ' (updated existing document, no duplicate)' : ''}${removedDuplicates > 0 ? ` — ${removedDuplicates} superseded duplicate(s) removed` : ''}`,
   });
   evidence.push({
     type: 'file_created',

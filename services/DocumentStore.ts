@@ -37,6 +37,17 @@ export interface StoredDocument {
   slides?: StoredSlide[];
   createdAt: number;
   updatedAt: number;
+  /**
+   * Canonical subject key (researchTopicKey) for research reports —
+   * the dedupe key for re-runs. Dec 8, 2026 (Phase 2): matching
+   * re-runs by display title failed live, because the title is built
+   * from the raw prompt and differs by one character of case or
+   * framing. Docs written before the key existed have no topicKey
+   * and are matched by exact title instead. No Dexie index: the
+   * lookup scans listDocuments (the store is tiny) so no schema
+   * migration is needed on the live browser's existing database.
+   */
+  topicKey?: string;
 }
 
 export interface NewDocumentInput {
@@ -44,6 +55,7 @@ export interface NewDocumentInput {
   type?: 'document' | 'pitch_deck';
   content?: string;
   slides?: unknown;
+  topicKey?: string;
 }
 
 export interface DocumentDownload {
@@ -209,6 +221,7 @@ export class DocumentStore {
       type,
       content,
       ...(slides ? { slides } : {}),
+      ...(input.topicKey ? { topicKey: input.topicKey } : {}),
       createdAt: now,
       updatedAt: now,
     };
@@ -241,6 +254,18 @@ export class DocumentStore {
     return found[0];
   }
 
+  /**
+   * All documents carrying a canonical topic key, newest first. Used
+   * by research re-runs so the same subject updates ONE document
+   * even when the re-run's display title differs (case, framing).
+   * Scan-based (no Dexie index on topicKey by design — see the field
+   * comment above); the store is tiny.
+   */
+  async getDocumentsByTopicKey(topicKey: string): Promise<StoredDocument[]> {
+    const all = await this.listDocuments();
+    return all.filter((d) => d.topicKey === topicKey);
+  }
+
   async listDocuments(): Promise<StoredDocument[]> {
     await this.ensureReady();
     const all =
@@ -252,7 +277,7 @@ export class DocumentStore {
 
   async updateDocument(
     id: string,
-    patch: Partial<Pick<StoredDocument, 'title' | 'content' | 'slides' | 'type'>>
+    patch: Partial<Pick<StoredDocument, 'title' | 'content' | 'slides' | 'type' | 'topicKey'>>
   ): Promise<StoredDocument> {
     const existing = await this.getDocument(id);
     if (!existing) {
@@ -264,6 +289,7 @@ export class DocumentStore {
       ...(patch.content !== undefined ? { content: patch.content } : {}),
       ...(patch.slides !== undefined ? { slides: sanitizeSlides(patch.slides) } : {}),
       ...(patch.type !== undefined ? { type: patch.type } : {}),
+      ...(patch.topicKey !== undefined ? { topicKey: patch.topicKey } : {}),
       updatedAt: Date.now(),
     };
     if (this.mode === 'dexie' && this.db) {

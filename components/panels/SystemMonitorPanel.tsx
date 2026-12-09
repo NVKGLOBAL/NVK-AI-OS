@@ -1,20 +1,78 @@
 import React, { useEffect, useState } from 'react';
 import { useLocalLLM } from '../../context/LocalLLMContext';
 import { taskEngine } from '../../services/TaskEngine';
+import { probeSystemHealth, type HealthProbeResult, type SystemHealth } from '../../services/systemHealth';
+import { getOrbPerfState, type OrbPerfState } from '../../services/orbPerformance';
 import { NVKTask } from '../../types';
 import { Cpu, MemoryStick, Activity, CheckCircle2, CircleDashed, Terminal, HardDrive } from 'lucide-react';
 
+/** One probed row: the status is measured, never hardcoded. */
+function statusClass(status: HealthProbeResult['status']): string {
+  switch (status) {
+    case 'CONNECTED':
+      return 'text-emerald-400';
+    case 'DEGRADED':
+      return 'text-amber-400';
+    case 'UNAVAILABLE':
+      return 'text-rose-400';
+    case 'CHECKING':
+    default:
+      return 'text-slate-500';
+  }
+}
+
+const CHECKING: HealthProbeResult = { status: 'CHECKING', detail: 'probing…' };
+
 export const SystemMonitorPanel: React.FC = () => {
-  const { isModelLoaded, loadProgress, selectedModel, loadStatus, selectedProvider, isCloudMode, freeCloudEnabled } = useLocalLLM();
+  const { isModelLoaded, loadProgress, selectedModel, loadStatus, loadModel, selectedProvider, isCloudMode, setIsCloudMode, freeCloudEnabled } = useLocalLLM();
+  const loading = !isModelLoaded && loadProgress > 0 && loadStatus !== 'Error';
+  const loadFailed = !isModelLoaded && loadStatus === 'Error';
   const [tasks, setTasks] = useState<NVKTask[]>([]);
+  // Dec 8, 2026 (Phase 2): these three rows used to be hardcoded
+  // CONNECTED — on the static Pages deploy there is no backend at
+  // all. They are now real runtime probes (services/systemHealth):
+  // CONNECTED only when the probe succeeds, DEGRADED when the
+  // capability is partial, UNAVAILABLE where nothing exists.
+  const [health, setHealth] = useState<SystemHealth | null>(null);
+  const [lastChecked, setLastChecked] = useState<number | null>(null);
+  // #48 (Dec 8, 2026): the orb performance guard state — read from the
+  // shared guard the Split stage feeds. When degraded the monitor says
+  // WHY (FPS under 15, bloom/particles reduced), never silently 3 FPS.
+  const [perfState, setPerfState] = useState<OrbPerfState>(() => getOrbPerfState());
+
+  useEffect(() => {
+    let cancelled = false;
+    const run = async () => {
+      try {
+        const h = await probeSystemHealth();
+        if (!cancelled) {
+          setHealth(h);
+          setLastChecked(Date.now());
+        }
+      } catch {
+        if (!cancelled) setHealth(null);
+      }
+    };
+    run();
+    const interval = setInterval(run, 30_000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, []);
   
   useEffect(() => {
     // Poll tasks for now as a simple monitor refresh
     const interval = setInterval(() => {
       setTasks([...taskEngine.getAllTasks()].sort((a, b) => b.startTime - a.startTime));
+      setPerfState(getOrbPerfState());
     }, 1000);
     return () => clearInterval(interval);
   }, []);
+
+  const fs = health?.filesystem ?? CHECKING;
+  const term = health?.terminal ?? CHECKING;
+  const gw = health?.proxyFetch ?? CHECKING;
 
   return (
     <div className="flex flex-col h-full bg-slate-900/90 text-cyan-50 font-mono p-6 gap-6 overflow-y-auto custom-scrollbar-none">
@@ -40,6 +98,46 @@ export const SystemMonitorPanel: React.FC = () => {
                 {isModelLoaded ? 'ONLINE' : (loadProgress > 0 ? `LOADING (${Math.round(loadProgress)}%)` : 'OFFLINE — not downloaded')}
               </span>
             </div>
+            {/* #47 (Dec 8, 2026): "OFFLINE — not downloaded" read as "the
+                AI is broken" — it is a one-tap action, not a dead label.
+                Load gemma-3-1b (the selected model) here, with the live
+                download progress the WebLLM loader already reports
+                (loadProgress / loadStatus). While loading the button
+                becomes the progress bar; on error it says so and offers
+                a retry. The free cloud gateway above is the working
+                brain until the local model finishes loading. */}
+            {!isModelLoaded && (
+              <div className="pt-1">
+                {loading ? (
+                  <div>
+                    <div className="flex justify-between text-[10px] text-slate-400">
+                      <span className="truncate">{loadStatus || 'Loading…'}</span>
+                      <span className="text-cyan-400">{Math.round(loadProgress)}%</span>
+                    </div>
+                    <div className="mt-1 h-1.5 w-full bg-slate-800 rounded-full overflow-hidden">
+                      <div className="h-full bg-cyan-400 rounded-full" style={{ width: `${Math.max(0, Math.min(100, loadProgress))}%` }} />
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    onClick={() => { setIsCloudMode(false); void loadModel(); }}
+                    className="w-full px-3 py-1.5 rounded-lg bg-emerald-500 text-black text-xs font-bold hover:bg-emerald-400"
+                  >
+                    Load local model ({selectedModel || 'gemma-3-1b-it-q4f16_1-MLC'})
+                  </button>
+                )}
+                {loadFailed && (
+                  <div className="mt-1 text-[10px] text-rose-400 leading-relaxed">
+                    Load failed ({loadStatus}). Check WebGPU / network and tap Load again — the free cloud gateway still answers meanwhile.
+                  </div>
+                )}
+                {!loading && !loadFailed && (
+                  <div className="mt-1 text-[10px] text-slate-500 leading-relaxed">
+                    One tap downloads the local model (gemma-3-1b) with progress shown here. Until then the free cloud gateway answers.
+                  </div>
+                )}
+              </div>
+            )}
             {/* Dec 8, 2026 (live failure: the monitor read as "AI is dead"):
                 "Cloud Mode" above is the provider-key cloud toggle (off by
                 default) — it is NOT the free cloud gateway, which is ON by
@@ -47,22 +145,46 @@ export const SystemMonitorPanel: React.FC = () => {
                 loaded. Show it, so a fresh visitor sees the gateway is
                 live instead of concluding nothing works. The local model
                 stays OFFLINE until its weights are downloaded (tap Load) —
-                that is expected on a fresh browser, not a failure. */}
-            <div className="flex justify-between"><span>Free cloud gateway:</span> <span className={freeCloudEnabled ? "text-emerald-400" : "text-slate-500"}>{freeCloudEnabled ? 'ACTIVE' : 'INACTIVE'}</span></div>
+                that is expected on a fresh browser, not a failure. The
+                gateway row below is the MEASURED reachability probe, not
+                the setting: ACTIVE here means the worker answered. */}
+            <div className="flex justify-between"><span>Free cloud gateway:</span> <span className={freeCloudEnabled ? statusClass(gw.status) : 'text-slate-500'}>{!freeCloudEnabled ? 'INACTIVE' : gw.status === 'CHECKING' ? 'CHECKING…' : gw.status}</span></div>
             <div className="flex justify-between"><span>Cloud (key) Mode:</span> <span className={isCloudMode ? "text-amber-400" : "text-slate-500"}>{isCloudMode ? 'ACTIVE' : 'INACTIVE'}</span></div>
           </div>
         </div>
 
-        {/* Runtime Environment */}
+        {/* Runtime Environment — Phase 2 (Dec 8, 2026): these rows
+            were hardcoded CONNECTED. They are now real probes
+            (services/systemHealth, re-run every 30s): Filesystem
+            measures the IndexedDB document store, Terminal measures
+            the /api shell backend, Proxy Fetch measures the CODEXA
+            gateway. UNAVAILABLE is reported honestly where nothing
+            exists on the static deploy. */}
         <div className="bg-slate-950/50 border border-cyan-900/30 rounded-lg p-4 flex flex-col gap-3">
           <div className="flex items-center gap-2 text-sm text-cyan-300 font-bold uppercase tracking-wider">
             <HardDrive className="w-4 h-4" /> Node Bridge
+            {lastChecked !== null && (
+              <span className="ml-auto text-[9px] font-normal text-slate-500 normal-case tracking-normal">
+                probed {new Date(lastChecked).toLocaleTimeString()}
+              </span>
+            )}
           </div>
           <div className="text-xs text-slate-400 space-y-2">
-            <div className="flex justify-between"><span>Filesystem:</span> <span className="text-emerald-400">CONNECTED</span></div>
-            <div className="flex justify-between"><span>Terminal:</span> <span className="text-emerald-400">CONNECTED</span></div>
-            <div className="flex justify-between"><span>Proxy Fetch:</span> <span className="text-emerald-400">CONNECTED</span></div>
+            <div className="flex justify-between gap-2"><span>Filesystem:</span> <span className={statusClass(fs.status)} title={fs.detail}>{fs.status === 'CHECKING' ? 'CHECKING…' : fs.status}</span></div>
+            <div className="flex justify-between gap-2"><span>Terminal:</span> <span className={statusClass(term.status)} title={term.detail}>{term.status === 'CHECKING' ? 'CHECKING…' : term.status}</span></div>
+            <div className="flex justify-between gap-2"><span>Proxy Fetch:</span> <span className={statusClass(gw.status)} title={gw.detail}>{gw.status === 'CHECKING' ? 'CHECKING…' : gw.status}</span></div>
             <div className="flex justify-between"><span>Execution:</span> <span className="text-emerald-400">LOCAL</span></div>
+            {/* #48: orb performance guard — full quality is the quiet
+                default; a degraded guard is reported with its reason. */}
+            <div className="flex justify-between gap-2"><span>Orb performance:</span> <span className={perfState.degraded ? 'text-amber-400' : 'text-emerald-400'} title={perfState.reason}>{perfState.degraded ? `DEGRADED (${perfState.quality})` : `OK — ${perfState.quality}${perfState.lastFps !== null ? `, ${perfState.lastFps} FPS` : ''}`}</span></div>
+            {perfState.degraded && (
+              <div className="pt-1 text-[10px] text-amber-400/90 leading-relaxed">{perfState.reason}</div>
+            )}
+            {(fs.status !== 'CONNECTED' || term.status !== 'CONNECTED' || gw.status !== 'CONNECTED') && health !== null && (
+              <div className="pt-1 text-[10px] text-slate-500 leading-relaxed">
+                {[fs, term, gw].filter((r) => r.status !== 'CONNECTED').map((r) => r.detail).join(' · ')}
+              </div>
+            )}
           </div>
         </div>
       </div>

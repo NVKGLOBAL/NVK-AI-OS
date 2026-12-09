@@ -31,6 +31,10 @@ export const SubAgentConstellation: React.FC<SubAgentConstellationProps> = ({ su
           <div>
             <div className="text-xs font-semibold uppercase tracking-wider text-cyan-300 flex items-center gap-2">
               <span>Sub-Agent Fleet</span>
+              {/* #37 (Dec 8, 2026): spawn records, not live executions —
+                  badged PROCEDURAL DEMO so the fleet is never read as
+                  live agent telemetry. */}
+              <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-500/40 text-amber-400 font-mono">PROCEDURAL DEMO</span>
               <span className="text-[9px] px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-400">
                 {subAgents.length} SPAWNED
               </span>

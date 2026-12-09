@@ -23,6 +23,17 @@ import { useSystemState } from '../../context/SystemContext';
 // wireframe lattice shells, brighter atmosphere, and two tilted stream
 // rings. The core stays sovereign green in every state — the state
 // colour lives on the shells/rings/particles, never on the core itself.
+//
+// PHASE 2 (Dec 8, 2026) — the round-3 shell fix was DEFEATED by a
+// pre-existing double scale, proven from this file: the core geometry
+// already has radius `size`, but useFrame ALSO scaled the mesh by
+// `size * pulse`, so the effective core radius was size^2 (6.25 in
+// Split mode) — the particle shell (3.3-3.75), both lattice shells
+// (3.05, 3.7) and both stream rings (4.05, 4.45) were buried INSIDE
+// the opaque core AGAIN, and the orb filled ~67% of the stage height
+// instead of the ~90px the stage comment promises. The scales are now
+// pulse-only (see agentCoreRadii): geometry carries the size, the
+// scale carries the pulse, nothing is applied twice.
 
 export const AGENT_CORE_VERTEX_SHADER = /* glsl */ `
   varying vec3 vNormal;
@@ -74,6 +85,42 @@ export const AGENT_CORE_FRAGMENT_SHADER = /* glsl */ `
  */
 export function agentCoreParticleRadius(size: number, rand: number): number {
   return size * (1.32 + rand * 0.18);
+}
+
+export interface AgentCoreRadii {
+  /** Effective core radius: geometry radius `size` x pulse-only scale. */
+  core: number;
+  /** Effective atmosphere radius: geometry `size * 1.35` x `1.35 * pulse` scale. */
+  atmosphere: number;
+  particleMin: number;
+  particleMax: number;
+  shell1: number;
+  shell2: number;
+  ring1: number;
+  ring2: number;
+}
+
+/**
+ * Composed radii of the Split-stage core, as the scene actually renders
+ * them (geometry radius x applied scale). The invariant the tests hold:
+ * at the worst-case pulse (1.06) every shell, ring and particle still
+ * orbits OUTSIDE the effective core radius. The old code scaled the
+ * core mesh by `size * pulse` on top of a radius-`size` geometry, so
+ * the effective radius was size^2 and everything round 3 moved outside
+ * was buried again — this helper is the single place the composition
+ * is computed, so the component and the test can never drift apart.
+ */
+export function agentCoreRadii(size: number, pulse = 1): AgentCoreRadii {
+  return {
+    core: size * pulse,
+    atmosphere: size * 1.35 * (1.35 * pulse),
+    particleMin: agentCoreParticleRadius(size, 0),
+    particleMax: agentCoreParticleRadius(size, 1),
+    shell1: size * 1.22,
+    shell2: size * 1.48,
+    ring1: size * 1.62,
+    ring2: size * 1.78,
+  };
 }
 
 interface AgentCoreProps {
@@ -132,7 +179,7 @@ export const AgentCore: React.FC<AgentCoreProps> = ({
     [],
   );
 
-  const particleCount = performanceTier === 'low' ? 300 : 1000;
+  const particleCount = performanceTier === 'low' ? 300 : 600;
   const positions = useMemo(() => {
     const pos = new Float32Array(particleCount * 3);
     for (let i = 0; i < particleCount; i++) {
@@ -164,13 +211,18 @@ export const AgentCore: React.FC<AgentCoreProps> = ({
     }
 
     if (meshRef.current) {
+        // Phase 2: pulse-ONLY scale. The geometry already has radius
+        // `size` — the old `size * pulse` scale made the effective
+        // radius size^2 and buried every shell/ring/particle inside
+        // the opaque core. See agentCoreRadii.
         const pulse = 1 + Math.sin(t * (state === 'speaking' ? 8 : 2.5)) * 0.06;
-        meshRef.current.scale.setScalar(size * pulse);
+        meshRef.current.scale.setScalar(pulse);
     }
 
     if (atmosphereRef.current) {
+        // Same fix: geometry radius is already `size * 1.35`.
         const pulse = 1 + Math.sin(t * (state === 'speaking' ? 8 : 2.5) + Math.PI / 4) * 0.08;
-        atmosphereRef.current.scale.setScalar(size * 1.35 * pulse);
+        atmosphereRef.current.scale.setScalar(1.35 * pulse);
     }
 
     // Lattice shells counter-rotate so the structure reads as a

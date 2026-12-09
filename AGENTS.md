@@ -87,3 +87,21 @@ Use:
 "Your data stays with you by default."
 "Tell NVK what you want to accomplish."
 
+# 11. DEPLOY RULE — NO "FIXED / LIVE" CLAIM WITHOUT A REAL BROWSER TEST
+(Dec 8, 2026 — Top-50 #50; the rule that caught rounds 1–3.)
+Code passing + HTTP 200 + a matching chunk hash is NOT proof. A deploy
+is done only when a real browser test passes: core in BOTH modes
+(Split AgentCore AND immersive CodexOrbSystem) + chess (e2–e4, "Black
+to move", "1. e4") + research doc (Texas solar, zero off-topic sources,
+one .md after two runs) + "Free cloud gateway: ACTIVE". See
+DEPLOY-CHECKLIST.md for the full checklist. Until that test passes, a
+deploy is UNVERIFIED — never call it fixed or live.
+
+# 12. CHUNK-HASH RULE FOR GH-PAGES SNAPSHOT PUSHES
+A Vite rebuild can rename ANY hashed chunk, not just the entry. Before
+and after every dist push: grep the new entry for every `assets/*.js`
+it references and HEAD-check each one against the live site (and the
+remote branch). Any 404 = a file the manifest missed. Never trust a
+"only X changed" claim for chunk hashes — verify from the built files.
+After a push, re-run the HEAD checks live before calling it done.
+

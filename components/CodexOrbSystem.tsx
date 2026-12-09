@@ -750,7 +750,9 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
     cleanupParticles();
 
     // Create new particles based on mode
-    const particleCount = IS_MOBILE ? 400 : 1200;
+    // #33 (Dec 8, 2026): halved from 1200 — the background field is
+    // one of the live 3–10 FPS cost drivers. See services/orbPerformance.
+    const particleCount = IS_MOBILE ? 400 : 600;
     const particleGeometry = new THREE.BufferGeometry();
     const particleMaterial = new THREE.PointsMaterial({ 
       color: 0x00ffb3, 
@@ -1066,9 +1068,11 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
         // threshold 0 bloomed EVERYTHING, including the mid-green core,
         // washing it pale. Only genuinely bright features (rim, streams)
         // bloom now; the core keeps its saturated green.
+        // #33 (Dec 8, 2026): strength 0.9 -> 0.7, radius 0.4 -> 0.35 —
+        // the fullscreen bloom pass is the biggest single FPS cost.
         bloomPass.threshold = 0.5;
-        bloomPass.strength = 0.9;
-        bloomPass.radius = 0.4;
+        bloomPass.strength = 0.7;
+        bloomPass.radius = 0.35;
         composer = new EffectComposer(renderer);
         composer.addPass(renderScene);
         composer.addPass(bloomPass);
@@ -3344,7 +3348,8 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
         const stormGeo = new THREE.BufferGeometry();
         const stormPositions = [];
         const velocities = [];
-        let numParticles = orbMode === OrbMode.ChaoticNucleus ? 1200 : 800;
+        // #33 (Dec 8, 2026): halved from 1200/800 — same FPS cost driver.
+        let numParticles = orbMode === OrbMode.ChaoticNucleus ? 600 : 400;
         if (IS_MOBILE) {
           numParticles = Math.floor(numParticles / 4);
         }
@@ -3586,9 +3591,10 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
       <div ref={mountRef} id="codex-orb-canvas-container" className="absolute inset-0 z-10 pointer-events-auto touch-none" />
 
       {/* NVK avatar face (Dec 8, 2026): the avatar IS the face of the
-          OS. Idle video when idle, working video while a task runs,
-          still image as fallback. It sits in the middle of the
-          glowing green core — face + body read as one living AI.
+          OS. Procedural CSS motion for idle/working; the still image
+          when its WebP is deployed, the procedural SVG face when it
+          404s (Phase 2). It sits in the middle of the glowing green
+          core — face + body read as one living AI.
           Pointer-events-none so stage taps still reach the canvas. */}
       <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20 pointer-events-none">
         <NvkAvatarFace mode={avatarModeForOrbState(nvkOrbState)} />

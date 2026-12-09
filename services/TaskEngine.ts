@@ -2,8 +2,59 @@ import { NVKTask } from '../types';
 import { eventBus } from './EventBus';
 import { capabilityRegistry } from './CapabilityRegistry';
 
-class TaskEngine {
+/**
+ * #46 (Dec 8, 2026): Active Tasks persist across reload. The monitor
+ * used to reset to "No tasks executed in this session" after a reload
+ * while the document persisted — the engine kept tasks in a Map only.
+ * Tasks are now stored in localStorage (key below, newest 50 kept)
+ * on every mutation and reloaded when the engine is constructed, so a
+ * completed run still shows after reload. Node / no-storage
+ * environments fall back to memory only and never throw.
+ */
+export const TASK_STORAGE_KEY = 'nvk-tasks-v1';
+const MAX_PERSISTED_TASKS = 50;
+
+function readStoredTasks(): NVKTask[] {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(TASK_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (t): t is NVKTask =>
+        typeof t === 'object' && t !== null && typeof (t as NVKTask).id === 'string' && typeof (t as NVKTask).objective === 'string',
+    );
+  } catch {
+    return [];
+  }
+}
+
+export class TaskEngine {
   private tasks: Map<string, NVKTask> = new Map();
+
+  constructor() {
+    for (const t of readStoredTasks()) this.tasks.set(t.id, t);
+  }
+
+  private persist(): void {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      const all = Array.from(this.tasks.values()).sort((a, b) => b.startTime - a.startTime);
+      localStorage.setItem(TASK_STORAGE_KEY, JSON.stringify(all.slice(0, MAX_PERSISTED_TASKS)));
+    } catch {
+      /* storage unavailable — memory-only, never throw */
+    }
+  }
+
+  /** Test seam: clear the persisted tasks (does not touch live state). */
+  static clearPersistedTasks(): void {
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.removeItem(TASK_STORAGE_KEY);
+    } catch {
+      /* ignore */
+    }
+  }
 
   createTask(objective: string): NVKTask {
     const task: NVKTask = {
@@ -15,6 +66,7 @@ class TaskEngine {
       lastUpdate: Date.now()
     };
     this.tasks.set(task.id, task);
+    this.persist();
     eventBus.publish({ type: 'TASK_STARTED', taskId: task.id });
     return task;
   }
@@ -56,6 +108,7 @@ class TaskEngine {
     }
     
     task.lastUpdate = Date.now();
+    this.persist();
   }
 
   /** Mark a task finished. The runtime (NVKRuntime.execute) is the
@@ -72,6 +125,7 @@ class TaskEngine {
     if (result !== undefined) task.result = result;
     if (error !== undefined) task.error = error;
     task.lastUpdate = Date.now();
+    this.persist();
     if (status === 'COMPLETED') {
       eventBus.publish({ type: 'TASK_COMPLETED', taskId });
     } else {

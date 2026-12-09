@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { documentStore, documentDownload, documentToMarkdown } from '../../services/DocumentStore';
+import { parseImportedFile, importKindFor } from '../../services/fileImport';
+import { registerImportedDataset, datasetSummary } from '../../services/importedDatasets';
 
 interface FileItem {
   name: string;
@@ -91,11 +93,22 @@ const FileSystemPanel: React.FC = () => {
       try {
         const docs = await documentStore.listDocuments();
         const byName: Record<string, string> = {};
-        const docFiles: FileItem[] = docs.map((d) => {
+        // Dec 8, 2026 (Phase 2): the store can hold same-named
+        // leftovers (round-3/4 duplicate bug — two docs, one visible
+        // name). listDocuments is newest-first, so keep the first
+        // entry per filename and drop the older same-named rows: the
+        // listing shows ONE .md per report. The write path deletes
+        // the superseded docs; this is the display-side guard for
+        // leftovers a re-run has not cleaned up yet.
+        const seenNames = new Set<string>();
+        const docFiles: FileItem[] = [];
+        for (const d of docs) {
           const name = documentDownload(d).filename;
+          if (seenNames.has(name)) continue;
+          seenNames.add(name);
           byName[name] = d.id;
-          return { name, type: 'file', size: new TextEncoder().encode(d.content).length, date: new Date(d.updatedAt).toISOString() };
-        });
+          docFiles.push({ name, type: 'file', size: new TextEncoder().encode(d.content).length, date: new Date(d.updatedAt).toISOString() });
+        }
         docNameToIdRef.current = byName;
         setFiles((prev) => [...prev.filter((f) => !byName[f.name]), ...docFiles]);
       } catch {
@@ -339,6 +352,30 @@ const FileSystemPanel: React.FC = () => {
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files || e.target.files.length === 0) return;
     const file = e.target.files[0];
+    // #41 (Dec 8, 2026): real file import. .json/.csv/.stl/.gltf/.glb
+    // are parsed locally (services/fileImport, local three.js loaders,
+    // no CDN) and registered for the workspace + 3D viewer — before
+    // any /api/fs/upload attempt, which does not exist on the static
+    // deploy. A file that cannot be parsed reports the honest error
+    // instead of a fake "uploaded" row.
+    if (importKindFor(file.name)) {
+      try {
+        const kind = importKindFor(file.name);
+        const content = kind === 'stl' || file.name.toLowerCase().endsWith('.glb') ? await file.arrayBuffer() : await file.text();
+        const dataset = parseImportedFile(file.name, content);
+        const entry = registerImportedDataset(dataset);
+        setFiles((prev) => [
+          ...prev.filter((f) => f.name !== file.name),
+          { name: file.name, type: 'file', size: file.size, date: new Date().toISOString() },
+        ]);
+        showNotification(`Imported: ${datasetSummary(dataset)} (id ${entry.id})`, 'success');
+      } catch (err) {
+        showNotification(`Import failed: ${String((err as Error)?.message || err)}`, 'error');
+      } finally {
+        e.target.value = '';
+      }
+      return;
+    }
     const formData = new FormData();
     formData.append('file', file);
 
@@ -495,12 +532,12 @@ const FileSystemPanel: React.FC = () => {
 
             {/* Layout Toggles and Custom Upload */}
             <div className="flex items-center gap-2 text-slate-500 justify-end shrink-0">
-              <input type="file" ref={fileInputRef} className="hidden" onChange={handleUpload} />
+              <input type="file" ref={fileInputRef} className="hidden" onChange={handleUpload} accept=".json,.csv,.stl,.gltf,.glb" />
               
               <button 
                 onClick={() => fileInputRef.current?.click()} 
                 className="py-1 px-2 hover:bg-emerald-500/10 border border-emerald-500/20 rounded text-emerald-400 hover:text-emerald-300 transition-colors text-[9px] uppercase font-mono tracking-wider flex items-center gap-1"
-                title="Upload custom diagnostic file"
+                title="Upload a file — .json/.csv/.stl/.gltf/.glb are parsed locally and available to the workspace + 3D viewer"
               >
                 <i className="ri-upload-cloud-2-line"></i> Upload
               </button>

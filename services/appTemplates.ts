@@ -41,6 +41,142 @@ export interface AppTemplate {
   html: string;
 }
 
+import { threeSandboxImportMap } from './threeSandboxRuntime';
+
+/**
+ * 3D templates (Dec 8, 2026 — Top-50 #39). Each one is a verified
+ * single-file app that imports the LOCAL three.js runtime via the
+ * import map (services/threeSandboxRuntime) — zero CDN, zero external
+ * requests. The THREE surface used is deliberately small (Scene,
+ * PerspectiveCamera, WebGLRenderer, Points/BufferGeometry, Mesh,
+ * OrbitControls) so the jsdom mount test can stub it. Every template
+ * exposes window.NVK3D = { tick, setParam, state } as the test/debug
+ * hook, and shows an honest message when WebGL is unavailable instead
+ * of a blank canvas. A downloaded copy needs the three-sandbox folder
+ * alongside it (see threeSandboxRuntime.ts).
+ */
+const IMPORTMAP_3D = threeSandboxImportMap('./');
+
+export const ORBIT_PARTICLES_HTML = '<!DOCTYPE html>\n' +
+'<html lang="en">\n' +
+'<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">\n' +
+'<title>{{TITLE}}</title>\n' +
+'<style>body{font-family:system-ui,sans-serif;background:#05070d;color:#e8eef4;margin:0;padding:16px;text-align:center}h1{font-size:20px;margin:8px 0}#view{width:100%;max-width:640px;height:420px;margin:12px auto;border:1px solid #1e293b;border-radius:12px;overflow:hidden;background:#020617}#status{font-size:13px;opacity:.8;min-height:18px}.row{display:flex;gap:16px;justify-content:center;flex-wrap:wrap;margin-top:10px}.ctl{background:#0f172a;border:1px solid #1e293b;border-radius:8px;padding:10px 14px;min-width:160px;text-align:left}.ctl label{display:block;font-size:12px;opacity:.8;margin-bottom:4px}.ctl output{font-size:13px;color:#34d399}</style></head>\n' +
+'<body><h1>{{TITLE}}</h1><div id="status">Loading 3D…</div><div id="view"></div>\n' +
+'<div class="row"><div class="ctl"><label>Particles <output id="oCount">600</output></label><input id="sCount" type="range" min="100" max="2000" step="100" value="600"></div>' +
+'<div class="ctl"><label>Spread <output id="oSpread">5.0</output></label><input id="sSpread" type="range" min="2" max="10" step="0.5" value="5"></div>' +
+'<div class="ctl"><label>Spin speed <output id="oSpeed">1.0</output></label><input id="sSpeed" type="range" min="0" max="3" step="0.1" value="1"></div></div>\n' +
+IMPORTMAP_3D + '\n' +
+'<script type="module">\n' +
+'import * as THREE from \'three\';\n' +
+'import { OrbitControls } from \'three/addons/controls/OrbitControls.js\';\n' +
+'var state={count:600,spread:5,speed:1};\n' +
+'var status=document.getElementById("status");\n' +
+'var renderer,scene,camera,points,controls;\n' +
+'function buildPoints(){\n' +
+'  var pos=new Float32Array(state.count*3);\n' +
+'  for(var i=0;i<state.count;i++){var th=Math.random()*Math.PI*2,ph=Math.acos(2*Math.random()-1),r=state.spread*(0.6+Math.random()*0.4);pos[i*3]=r*Math.sin(ph)*Math.cos(th);pos[i*3+1]=r*Math.sin(ph)*Math.sin(th);pos[i*3+2]=r*Math.cos(ph);}\n' +
+'  var g=new THREE.BufferGeometry();g.setAttribute("position",new THREE.BufferAttribute(pos,3));\n' +
+'  var m=new THREE.PointsMaterial({color:0x00ffb3,size:0.06,transparent:true,opacity:0.85});\n' +
+'  var p=new THREE.Points(g,m);if(points){scene.remove(points);points.geometry.dispose();points.material.dispose();}points=p;scene.add(p);\n' +
+'}\n' +
+'function tick(){if(!points)return;points.rotation.y+=0.003*state.speed;points.rotation.x+=0.001*state.speed;if(controls)controls.update();if(renderer)renderer.render(scene,camera);}\n' +
+'function setParam(name,value){state[name]=value;if(name==="count"||name==="spread")buildPoints();document.getElementById("status").textContent=state.count+" particles · spread "+state.spread.toFixed(1)+" · speed "+state.speed.toFixed(1);}\n' +
+'try{\n' +
+'  scene=new THREE.Scene();camera=new THREE.PerspectiveCamera(60,640/420,0.1,100);camera.position.z=14;\n' +
+'  renderer=new THREE.WebGLRenderer({antialias:true});renderer.setSize(640,420);\n' +
+'  document.getElementById("view").appendChild(renderer.domElement);\n' +
+'  controls=new OrbitControls(camera,renderer.domElement);\n' +
+'  buildPoints();renderer.setAnimationLoop(tick);setParam("count",600);\n' +
+'  status.textContent=state.count+" particles · spread "+state.spread.toFixed(1)+" · speed "+state.speed.toFixed(1);\n' +
+'}catch(e){status.textContent="WebGL unavailable — 3D view cannot render in this browser: "+e.message;}\n' +
+'document.getElementById("sCount").addEventListener("input",function(e){var v=parseInt(e.target.value,10);document.getElementById("oCount").textContent=v;setParam("count",v);});\n' +
+'document.getElementById("sSpread").addEventListener("input",function(e){var v=parseFloat(e.target.value);document.getElementById("oSpread").textContent=v.toFixed(1);setParam("spread",v);});\n' +
+'document.getElementById("sSpeed").addEventListener("input",function(e){var v=parseFloat(e.target.value);document.getElementById("oSpeed").textContent=v.toFixed(1);setParam("speed",v);});\n' +
+'window.NVK3D={tick:tick,setParam:setParam,state:function(){return {count:state.count,spread:state.spread,speed:state.speed};}};\n' +
+'</script></body></html>\n';
+
+export const SCATTER_3D_HTML = '<!DOCTYPE html>\n' +
+'<html lang="en">\n' +
+'<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">\n' +
+'<title>{{TITLE}}</title>\n' +
+'<style>body{font-family:system-ui,sans-serif;background:#05070d;color:#e8eef4;margin:0;padding:16px;text-align:center}h1{font-size:20px;margin:8px 0}#view{width:100%;max-width:640px;height:420px;margin:12px auto;border:1px solid #1e293b;border-radius:12px;overflow:hidden;background:#020617}#status{font-size:13px;opacity:.8;min-height:18px}.row{display:flex;gap:16px;justify-content:center;flex-wrap:wrap;margin-top:10px}.ctl{background:#0f172a;border:1px solid #1e293b;border-radius:8px;padding:10px 14px;min-width:160px;text-align:left}.ctl label{display:block;font-size:12px;opacity:.8;margin-bottom:4px}.ctl output{font-size:13px;color:#38bdf8}</style></head>\n' +
+'<body><h1>{{TITLE}}</h1><div id="status">Loading 3D…</div><div id="view"></div>\n' +
+'<div class="row"><div class="ctl"><label>Points <output id="oCount">120</output></label><input id="sCount" type="range" min="20" max="300" step="10" value="120"></div>' +
+'<div class="ctl"><label>Link distance <output id="oLink">2.5</output></label><input id="sLink" type="range" min="1" max="5" step="0.5" value="2.5"></div></div>\n' +
+IMPORTMAP_3D + '\n' +
+'<script type="module">\n' +
+'import * as THREE from \'three\';\n' +
+'import { OrbitControls } from \'three/addons/controls/OrbitControls.js\';\n' +
+'var state={count:120,link:2.5,links:0};\n' +
+'var status=document.getElementById("status");\n' +
+'var renderer,scene,camera,group,controls,pts=[];\n' +
+'function dist(a,b){var dx=a[0]-b[0],dy=a[1]-b[1],dz=a[2]-b[2];return Math.sqrt(dx*dx+dy*dy+dz*dz);}\n' +
+'function build(){\n' +
+'  pts=[];for(var i=0;i<state.count;i++)pts.push([(Math.random()-0.5)*10,(Math.random()-0.5)*10,(Math.random()-0.5)*10]);\n' +
+'  if(group){scene.remove(group);}\n' +
+'  group=new THREE.Group();\n' +
+'  var pos=new Float32Array(state.count*3);\n' +
+'  for(var j=0;j<state.count;j++){pos[j*3]=pts[j][0];pos[j*3+1]=pts[j][1];pos[j*3+2]=pts[j][2];}\n' +
+'  var g=new THREE.BufferGeometry();g.setAttribute("position",new THREE.BufferAttribute(pos,3));\n' +
+'  group.add(new THREE.Points(g,new THREE.PointsMaterial({color:0x38bdf8,size:0.12})));\n' +
+'  var lp=[];var n=0;\n' +
+'  for(var a=0;a<state.count;a++)for(var b=a+1;b<state.count;b++){if(dist(pts[a],pts[b])<state.link){lp.push(pts[a][0],pts[a][1],pts[a][2],pts[b][0],pts[b][1],pts[b][2]);n++;}}\n' +
+'  state.links=n;\n' +
+'  var lg=new THREE.BufferGeometry();lg.setAttribute("position",new THREE.BufferAttribute(new Float32Array(lp),3));\n' +
+'  group.add(new THREE.LineSegments(lg,new THREE.LineBasicMaterial({color:0x38bdf8,transparent:true,opacity:0.35})));\n' +
+'  scene.add(group);\n' +
+'}\n' +
+'function tick(){if(!group)return;group.rotation.y+=0.002;if(controls)controls.update();if(renderer)renderer.render(scene,camera);}\n' +
+'function setParam(name,value){state[name]=value;build();status.textContent=state.count+" points · "+state.links+" links (distance < "+state.link.toFixed(1)+")";}\n' +
+'try{\n' +
+'  scene=new THREE.Scene();camera=new THREE.PerspectiveCamera(60,640/420,0.1,100);camera.position.z=16;\n' +
+'  renderer=new THREE.WebGLRenderer({antialias:true});renderer.setSize(640,420);\n' +
+'  document.getElementById("view").appendChild(renderer.domElement);\n' +
+'  controls=new OrbitControls(camera,renderer.domElement);\n' +
+'  build();renderer.setAnimationLoop(tick);status.textContent=state.count+" points · "+state.links+" links (distance < "+state.link.toFixed(1)+")";\n' +
+'}catch(e){status.textContent="WebGL unavailable — 3D view cannot render in this browser: "+e.message;}\n' +
+'document.getElementById("sCount").addEventListener("input",function(e){var v=parseInt(e.target.value,10);document.getElementById("oCount").textContent=v;setParam("count",v);});\n' +
+'document.getElementById("sLink").addEventListener("input",function(e){var v=parseFloat(e.target.value);document.getElementById("oLink").textContent=v.toFixed(1);setParam("link",v);});\n' +
+'window.NVK3D={tick:tick,setParam:setParam,state:function(){return {count:state.count,link:state.link,links:state.links};}};\n' +
+'</script></body></html>\n';
+
+export const PARAM_3D_HTML = '<!DOCTYPE html>\n' +
+'<html lang="en">\n' +
+'<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">\n' +
+'<title>{{TITLE}}</title>\n' +
+'<style>body{font-family:system-ui,sans-serif;background:#05070d;color:#e8eef4;margin:0;padding:16px;text-align:center}h1{font-size:20px;margin:8px 0}#view{width:100%;max-width:640px;height:420px;margin:12px auto;border:1px solid #1e293b;border-radius:12px;overflow:hidden;background:#020617}#status{font-size:13px;opacity:.8;min-height:18px}.row{display:flex;gap:16px;justify-content:center;flex-wrap:wrap;margin-top:10px}.ctl{background:#0f172a;border:1px solid #1e293b;border-radius:8px;padding:10px 14px;min-width:160px;text-align:left}.ctl label{display:block;font-size:12px;opacity:.8;margin-bottom:4px}.ctl output{font-size:13px;color:#f59e0b}</style></head>\n' +
+'<body><h1>{{TITLE}}</h1><div id="status">Loading 3D…</div><div id="view"></div>\n' +
+'<div class="row"><div class="ctl"><label>Twist (p) <output id="oTwist">2</output></label><input id="sTwist" type="range" min="1" max="5" step="1" value="2"></div>' +
+'<div class="ctl"><label>Detail <output id="oDetail">64</output></label><input id="sDetail" type="range" min="16" max="128" step="16" value="64"></div>' +
+'<div class="ctl"><label>Spin speed <output id="oSpeed">1.0</output></label><input id="sSpeed" type="range" min="0" max="3" step="0.1" value="1"></div></div>\n' +
+IMPORTMAP_3D + '\n' +
+'<script type="module">\n' +
+'import * as THREE from \'three\';\n' +
+'import { OrbitControls } from \'three/addons/controls/OrbitControls.js\';\n' +
+'var state={twist:2,detail:64,speed:1};\n' +
+'var status=document.getElementById("status");\n' +
+'var renderer,scene,camera,mesh,controls;\n' +
+'function build(){\n' +
+'  var geo=new THREE.TorusKnotGeometry(2.2,0.7,Math.floor(state.detail*2),16,state.twist,3);\n' +
+'  var mat=new THREE.MeshBasicMaterial({color:0xf59e0b,wireframe:true});\n' +
+'  var m=new THREE.Mesh(geo,mat);if(mesh){scene.remove(mesh);mesh.geometry.dispose();mesh.material.dispose();}mesh=m;scene.add(m);\n' +
+'}\n' +
+'function tick(){if(!mesh)return;mesh.rotation.y+=0.01*state.speed;mesh.rotation.x+=0.004*state.speed;if(controls)controls.update();if(renderer)renderer.render(scene,camera);}\n' +
+'function setParam(name,value){state[name]=value;if(name==="twist"||name==="detail")build();status.textContent="twist p="+state.twist+" · detail "+state.detail+" · speed "+state.speed.toFixed(1);}\n' +
+'try{\n' +
+'  scene=new THREE.Scene();camera=new THREE.PerspectiveCamera(60,640/420,0.1,100);camera.position.z=12;\n' +
+'  renderer=new THREE.WebGLRenderer({antialias:true});renderer.setSize(640,420);\n' +
+'  document.getElementById("view").appendChild(renderer.domElement);\n' +
+'  controls=new OrbitControls(camera,renderer.domElement);\n' +
+'  build();renderer.setAnimationLoop(tick);status.textContent="twist p="+state.twist+" · detail "+state.detail+" · speed "+state.speed.toFixed(1);\n' +
+'}catch(e){status.textContent="WebGL unavailable — 3D view cannot render in this browser: "+e.message;}\n' +
+'document.getElementById("sTwist").addEventListener("input",function(e){var v=parseInt(e.target.value,10);document.getElementById("oTwist").textContent=v;setParam("twist",v);});\n' +
+'document.getElementById("sDetail").addEventListener("input",function(e){var v=parseInt(e.target.value,10);document.getElementById("oDetail").textContent=v;setParam("detail",v);});\n' +
+'document.getElementById("sSpeed").addEventListener("input",function(e){var v=parseFloat(e.target.value);document.getElementById("oSpeed").textContent=v.toFixed(1);setParam("speed",v);});\n' +
+'window.NVK3D={tick:tick,setParam:setParam,state:function(){return {twist:state.twist,detail:state.detail,speed:state.speed};}};\n' +
+'</script></body></html>\n';
+
 /**
  * Full-rules chess. Single file, no dependencies. State is a 64-array
  * (index 0 = a8). Exposes window.NVKChess = { move, legalMoves, status,
@@ -337,6 +473,30 @@ export const APP_TEMPLATES: AppTemplate[] = [
     description: 'A Pomodoro focus timer — 25-minute focus, 5-minute breaks, long break every 4 sessions.',
     features: ['25 / 5 / 15-minute modes', 'Start / pause / reset', 'Session tracker', 'Sound on finish'],
     html: POMODORO_HTML,
+  },
+  {
+    id: 'orbit-particles',
+    keywords: ['3d orbit', 'orbit particle', 'particle field', '3d particles', 'particle sphere', 'orbit field', '3d particle'],
+    title: '3D Orbit Particle Field',
+    description: 'A rotating 3D particle sphere with sliders for count, spread and spin — local three.js, no CDN.',
+    features: ['Local three.js runtime (no CDN)', 'OrbitControls drag/zoom', 'Particle count / spread / spin sliders'],
+    html: ORBIT_PARTICLES_HTML,
+  },
+  {
+    id: 'scatter-3d',
+    keywords: ['3d scatter', 'scatter plot 3d', '3d graph', 'graph topology', 'network graph 3d', '3d network'],
+    title: '3D Scatter & Graph',
+    description: 'A 3D scatter of points with links between near neighbours — sliders for point count and link distance.',
+    features: ['Local three.js runtime (no CDN)', 'OrbitControls drag/zoom', 'Point count / link distance sliders'],
+    html: SCATTER_3D_HTML,
+  },
+  {
+    id: 'param-3d',
+    keywords: ['3d sliders', 'parameter sliders', 'torus knot', 'parametric 3d', '3d visualization', '3d viz', '3d shape'],
+    title: '3D Parameter Sliders',
+    description: 'An interactive 3D torus knot — sliders change its twist, detail and spin live.',
+    features: ['Local three.js runtime (no CDN)', 'OrbitControls drag/zoom', 'Twist / detail / spin sliders'],
+    html: PARAM_3D_HTML,
   },
 ];
 

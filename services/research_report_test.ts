@@ -14,7 +14,7 @@
  * Run: npx tsx services/research_report_test.ts
  * (also wired into `npm test`.)
  */
-import { runResearchReport, extractSearchQuery, significantTerms, isRelevant } from './researchReport';
+import { runResearchReport, extractSearchQuery, researchTopicKey, significantTerms, isRelevant } from './researchReport';
 import { documentStore } from './DocumentStore';
 import { intentEngine } from '../src/nvk/intent/IntentEngine';
 import { planner } from '../src/nvk/planning/Planner';
@@ -247,6 +247,47 @@ check(
   're-run content is the updated version',
   dupDocs.length === 1 && dupDocs[0].content.includes('Second version of the Texas solar brief.'),
 );
+
+// 6 — PHASE 2: the duplicate came BACK live in round 4. Root cause,
+// proven by repro: the re-run dedupe keyed on the DISPLAY TITLE,
+// which is built from the RAW prompt — case-sensitive,
+// framing-sensitive, truncated at 57 chars. A byte-identical re-run
+// updated (same id, one doc); a re-run differing by ONE character
+// ("Research…" vs "research…") built a different title and a SECOND
+// same-named .md entry (2.44 KB + 2.54 KB live). The fix matches by
+// the canonical subject key, not the title — and the key must be
+// identical across case and framing variants of the same subject.
+const LIVE_PROMPT = 'Research commercial solar in Texas and create a supporting document';
+check(
+  'topic key is identical across case + framing variants of the same subject',
+  researchTopicKey(LIVE_PROMPT) === 'commercial solar in texas' &&
+    researchTopicKey('research commercial solar in Texas and create a supporting document') === 'commercial solar in texas' &&
+    researchTopicKey('Please research commercial solar in Texas and write me a report') === 'commercial solar in texas',
+  `keys: ${[LIVE_PROMPT, 'research commercial solar in Texas and create a supporting document', 'Please research commercial solar in Texas and write me a report'].map(researchTopicKey).join(' | ')}`,
+);
+check(
+  'the variant display titles DO differ (the old title key would have duplicated)',
+  `Research: ${LIVE_PROMPT.slice(0, 57).trimEnd()}…` !==
+    `Research: ${'research commercial solar in Texas and create a supporting document'.slice(0, 57).trimEnd()}…`,
+);
+const keyBefore = await documentStore.getDocumentsByTopicKey('commercial solar in texas');
+check('one document carries the Texas-solar topic key before the re-runs', keyBefore.length === 1, `found ${keyBefore.length}`);
+const live1 = await runResearchReport(LIVE_PROMPT, { searchFn: mixedSearch, fetchImpl: gatewayFetch('### Texas live v1\n\nLive version one.') });
+const live2 = await runResearchReport(LIVE_PROMPT, { searchFn: mixedSearch, fetchImpl: gatewayFetch('### Texas live v2\n\nLive version two.') });
+check('identical re-run of the exact live prompt updates the same document', live1.documentId === live2.documentId, `${live1.documentId} vs ${live2.documentId}`);
+const live3 = await runResearchReport('research commercial solar in Texas and create a supporting document', { searchFn: mixedSearch, fetchImpl: gatewayFetch('### Texas live v3\n\nLive version three.') });
+check('one-letter case change still updates the same document (the live round-4 failure)', live3.documentId === live1.documentId, `${live3.documentId} vs ${live1.documentId}`);
+const live4 = await runResearchReport('Please research commercial solar in Texas and write me a report', { searchFn: mixedSearch, fetchImpl: gatewayFetch('### Texas live v4\n\nLive version four.') });
+check('reframed re-run of the same subject still updates the same document', live4.documentId === live1.documentId, `${live4.documentId} vs ${live1.documentId}`);
+const keyAfter = await documentStore.getDocumentsByTopicKey('commercial solar in texas');
+check('exactly one document carries the topic key after all four runs', keyAfter.length === 1, `found ${keyAfter.length}`);
+const liveDoc = await documentStore.getDocument(live1.documentId);
+check(
+  'the one document holds the newest content and the topic key',
+  !!liveDoc && liveDoc.content.includes('Live version four.') && liveDoc.topicKey === 'commercial solar in texas',
+);
+const listedTexas = (await documentStore.listDocuments()).filter((d) => d.topicKey === 'commercial solar in texas');
+check('the store listing shows one Texas-solar entry (the File System merge source)', listedTexas.length === 1, `found ${listedTexas.length}`);
 
 if (failures > 0) {
   console.error(`\n${failures} check(s) failed.`);

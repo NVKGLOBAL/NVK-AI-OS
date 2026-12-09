@@ -15,40 +15,37 @@ export const WorkflowWorkspace: React.FC<WorkflowWorkspaceProps> = ({
   workflow: initialWorkflow,
   onUpdateWorkflow
 }) => {
-  const [workflow, setWorkflow] = useState<NVKWorkflow>(() => {
-    if (initialWorkflow) return initialWorkflow;
-    return {
-      id: `wf-default`,
-      title: 'Commercial Solar Opportunity Radar — Texas (ERCOT)',
-      status: 'running',
-      progress: 60,
-      currentAction: 'Ranking high-yield commercial rooftop sites (>750 kW)...',
-      nextAction: 'Synthesize outreach targets & utility interconnect ratings',
-      tasks: [
-        { id: 't1', title: 'Identify Target Texas Logistics & Industrial Hubs', status: 'completed', detail: 'DFW Logistics Corridor & West Texas Energy Parks mapped' },
-        { id: 't2', title: 'Evaluate Local Utility Tariffs & ERCOT Peak Tariffs', status: 'completed', detail: 'Oncor, CenterPoint, and AEP Texas rate structures parsed' },
-        { id: 't3', title: 'Analyze Rooftop/Land Solar Yield (>750 kW installations)', status: 'active', detail: 'Estimated 2.1 MWp aggregate capacity identified' },
-        { id: 't4', title: 'Rank High-ROI Commercial Opportunities (PPA vs Capex)', status: 'pending', detail: 'Targeting 3.8-year payback horizon' },
-        { id: 't5', title: 'Synthesize Executive Siting & Opportunity Report', status: 'pending', detail: 'Generating exportable dataset and brief' }
-      ],
-      outputArtifact: {
-        type: 'solar_targets',
-        title: 'Texas Commercial Solar Target Matrix (ERCOT)',
-        data: {
-          region: 'Texas, USA',
-          topHubs: [
-            { name: 'Alliance DFW Logistics Hub', capacity: '1.8 MWp', estimatedRoi: '24.2%', paybackYears: 3.4, utility: 'Oncor' },
-            { name: 'San Antonio South Industrial Park', capacity: '950 kWp', estimatedRoi: '21.5%', paybackYears: 4.1, utility: 'CPS Energy' },
-            { name: 'Houston Ship Channel Distribution Terminal', capacity: '2.4 MWp', estimatedRoi: '26.8%', paybackYears: 3.2, utility: 'CenterPoint' }
-          ],
-          incentives: ['30% Federal ITC (Section 48)', 'Texas Property Tax Abatement (Ch. 312)', 'MACRS Accelerated Depreciation']
-        }
-      }
-    };
-  });
+  // #37 (Dec 8, 2026): the old default was a hardcoded fake Texas-solar
+  // workflow with invented numbers (capacities, ROI, payback years)
+  // presented as a live running workflow — theater. There is
+  // no workflow engine and no producer ever passes a real workflow
+  // (IntentEngine/Planner route nothing to workflow_execution). With
+  // no workflow supplied the panel now says so honestly instead of
+  // inventing one. A workflow passed in by a caller is rendered as
+  // given — it is real input, not invented data.
+  const [workflow, setWorkflow] = useState<NVKWorkflow | null>(() => initialWorkflow ?? null);
+
+  if (!workflow) {
+    return (
+      <div className="flex flex-col h-full w-full bg-slate-950/95 text-slate-100 font-mono border border-cyan-500/30 rounded-xl overflow-hidden p-6 gap-3">
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-semibold uppercase tracking-wider text-cyan-300">Workflow &amp; Task Radar</span>
+          <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-500/40 text-amber-400 font-mono">PROCEDURAL DEMO</span>
+        </div>
+        <p className="text-xs text-slate-400 leading-relaxed">
+          No workflow is running. There is no workflow engine yet — this panel shows a workflow only when a real one is passed to it.
+          Real runs are tracked in the System Monitor under Active Tasks.
+        </p>
+        <p className="text-[10px] text-slate-500 leading-relaxed">
+          The example Texas-solar workflow that used to appear here was removed: its sites, capacities and payback figures were invented, not measured.
+        </p>
+      </div>
+    );
+  }
 
   const toggleTaskStatus = (taskId: string) => {
     setWorkflow(prev => {
+      if (!prev) return prev;
       const updatedTasks = prev.tasks.map(t => {
         if (t.id === taskId) {
           const nextStatus = t.status === 'completed' ? 'pending' : 'completed';
@@ -66,6 +63,7 @@ export const WorkflowWorkspace: React.FC<WorkflowWorkspaceProps> = ({
 
   const handleTogglePlayPause = () => {
     setWorkflow(prev => {
+      if (!prev) return prev;
       const nextStatus = prev.status === 'running' ? 'paused' : 'running';
       const updated = { ...prev, status: nextStatus as any };
       onUpdateWorkflow?.(updated);

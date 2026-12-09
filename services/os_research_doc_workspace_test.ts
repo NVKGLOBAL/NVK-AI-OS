@@ -132,6 +132,10 @@ check(
 );
 const fs = readFileSync('components/panels/FileSystemPanel.tsx', 'utf8');
 check('file system merges stored documents into the uploads listing', fs.includes('documentStore.listDocuments()'));
+check(
+  'file system shows one row per .md filename (same-named leftovers deduped, newest wins)',
+  fs.includes('seenNames') && fs.includes('if (seenNames.has(name)) continue'),
+);
 check('file system reads a stored document from the store, not /api/fs', fs.includes('documentStore.getDocument(docId)'));
 const engine = readFileSync('services/TaskEngine.ts', 'utf8');
 check('TaskEngine can complete a task', engine.includes('completeTask(taskId: string'));
