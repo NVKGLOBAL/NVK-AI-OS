@@ -88,7 +88,7 @@ const registry = readFileSync('src/nvk/capabilities/CanonicalCapabilityRegistry.
 // nvk-app-mounted with rendered:true. The old code posted nothing for
 // the renamed case (ReferenceError swallowed by the try/catch) — that
 // is the round-7 "No start signal" for every app.
-function runReporter(reporterHtml: string, docBody: any): any[] {
+function runReporter(reporterHtml: string, docBody: any): Promise<any[]> {
   const code = reporterHtml.replace(/^<script>\n?/, '').replace(/\n?<\/script>\s*$/, '');
   const listeners: Record<string, Function> = {};
   const posted: any[] = [];
@@ -107,17 +107,27 @@ function runReporter(reporterHtml: string, docBody: any): any[] {
   const ctx = vm.createContext(sandbox);
   vm.runInContext(code, ctx);
   listeners['load']();
-  return posted;
+  // Round 11 (Dec 9, 2026): the load handler posts through
+  // assessRenderedAsync (.then), so the mount message lands a
+  // microtask after load — a synchronous read misses it even though
+  // the reporter posted. Flush microtasks (and a macrotask, for the
+  // WebGL fallback path) before reading what posted.
+  return (async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 0));
+    return posted;
+  })();
 }
 const docBody = { innerText: 'Turn: White\nNew Game', querySelectorAll: () => [] };
-const postedDev = runReporter(MOUNT_REPORTER_SCRIPT, docBody);
+const postedDev = await runReporter(MOUNT_REPORTER_SCRIPT, docBody);
 check(
   'reporter posts nvk-app-mounted with rendered:true (dev name)',
   postedDev.length === 1 && postedDev[0].type === APP_MOUNTED_MESSAGE && postedDev[0].rendered === true,
   JSON.stringify(postedDev),
 );
 const renamed = MOUNT_REPORTER_SCRIPT.replace('function assessRendered', 'function yx');
-const postedMin = runReporter(renamed, docBody);
+const postedMin = await runReporter(renamed, docBody);
 check(
   'reporter STILL posts after the minifier renames assessRendered -> yx (round-7 live root cause)',
   postedMin.length === 1 && postedMin[0].type === APP_MOUNTED_MESSAGE && postedMin[0].rendered === true,

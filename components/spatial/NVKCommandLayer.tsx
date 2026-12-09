@@ -971,12 +971,34 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
           the sheet is not "the whole surface", the tabs are the way
           back to every panel. Phones cap at 45dvh too: the tab bar
           stays visible and clickable above the sheet, and the sheet
-          still scrolls internally. */}
+          still scrolls internally.
+          Round 11 (Dec 9, 2026, live failure #3 — tall console
+          covers the panel tabs on DESKTOP): 45dvh was still not
+          enough in desk/split mode. Measured at 1080p: stage 32vh
+          (~346px) + header ~60px + node carousel ~56px puts the bed
+          top at ~462px and the panel tab row at ~510–546px; the
+          bottom-anchored console (bottom 124px) at 45dvh (486px) has
+          its top at ~470px — ON the tab row, and a click on the
+          Document tab was refused as "covered". A shorter sheet
+          (~670px top) clears it. The tab bar's z-[1100] is trapped
+          inside Workspace2D's root stacking context (z-10), so the
+          console (fixed z-[1095] at App root) wins globally — z-order
+          alone cannot fix this without restructuring the layout.
+          Desk/split (bottom-anchored, not undocked) now caps at
+          max(160px, 68dvh − 384px): at 1080p the cap is 350px, top
+          ~606px — 60px below the tab row; at 900p 228px, top ~548px;
+          at 800p the 160px floor gives top ~516px, still clear of
+          the ~510px tab row. Viewports shorter than ~740px may still
+          graze the tabs (the floor is a legibility minimum) — that
+          edge is documented, not fixed. Mobile keeps 45dvh (round 9,
+          passed); immersive/undocked desktop caps at 45dvh, closing
+          the previously uncapped hole — the sheet is draggable and
+          its collapse button is in its header there. */}
       <motion.div 
         initial={{ opacity: 0, y: -20, scale: 0.96 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ duration: 0.3, ease: 'easeOut' }}
-        className={`pointer-events-auto ${isMobile && !isMinimized ? 'bg-slate-950' : 'bg-slate-950/92'} backdrop-blur-2xl border border-cyan-500/40 rounded-2xl p-3.5 shadow-[0_0_50px_rgba(0,229,255,0.25)] flex flex-col gap-2.5 relative overflow-x-hidden ${(isMobile || isDeskMode) && !isMinimized ? 'max-h-[45dvh] overflow-y-auto' : 'overflow-hidden'}`}
+        className={`pointer-events-auto ${isMobile && !isMinimized ? 'bg-slate-950' : 'bg-slate-950/92'} backdrop-blur-2xl border border-cyan-500/40 rounded-2xl p-3.5 shadow-[0_0_50px_rgba(0,229,255,0.25)] flex flex-col gap-2.5 relative overflow-x-hidden ${!isMinimized ? (isMobile ? 'max-h-[45dvh] overflow-y-auto' : isDeskMode && !isUndocked ? 'max-h-[max(160px,calc(68dvh-384px))] overflow-y-auto' : 'max-h-[45dvh] overflow-y-auto') : 'overflow-hidden'}`}
       >
         {/* Subtle Cyber Glow Line */}
         <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-cyan-400 to-transparent opacity-80" />

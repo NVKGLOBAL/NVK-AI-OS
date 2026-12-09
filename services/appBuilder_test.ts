@@ -214,7 +214,7 @@ const CHESS_PART1 =
   `<div id="turn">White to move</div><div id="moves"></div><div id="status"></div><button id="new">New Game</button>` +
   `<script type="importmap">{"imports":{"three":"./three-sandbox/three.module.min.js","three/addons/":"./three-sandbox/addons/"}}</script>` +
   `<script type="module">import * as THREE from 'three'; import { OrbitControls } from 'three/addons/controls/OrbitControls.js'; ` +
-  `var scene = new THREE.Scene(); var camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100); ` +
+  `var scene = new THREE.Scene(); var camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100); var renderer = new THREE.WebGLRenderer(); function animate(){ requestAnimationFrame(animate); renderer.render(scene, camera); } animate(); ` +
   `function bestMove(){ return null; } ` +
   `window.NVKChess = { move: function(f,t){ return true; }, legalMoves: function(){ return []; }, status: function(){ return 'White to move'; }, board: function(){ return []; }, turn: function(){ return 'w'; } };\n` +
   `${SPLIT_MARKER}\n`;
@@ -226,12 +226,12 @@ const GAME_PART1 =
   `<div id="start">Tap to start</div><div id="over" style="display:none">Game Over <button id="again">Play Again</button></div>` +
   `<script>var cv = document.getElementById('game'); var ctx = cv.getContext('2d'); ` +
   `var S = { score: 0, lives: 3, phase: 1, over: false, muted: false }; ` +
-  `function loop(){ requestAnimationFrame(loop); } ` +
+  `window.addEventListener('keydown', function(e){ S.keys = S.keys || {}; S.keys[e.key] = true; }); function loop(){ requestAnimationFrame(loop); } ` +
   `window.NVKGame = { state: function(){ return S; }, start: function(){ S.over = false; }, toggleMute: function(){ S.muted = !S.muted; } }; loop();\n` +
   `${SPLIT_MARKER}\n`;
 const GAME_PART2 =
   `// game over — procedural audio, graze, overdrive\nvar AC = window.AudioContext || window.webkitAudioContext; ` +
-  `function spawn(){ S.spawned = (S.spawned || 0) + 1; } function beep(){ if (!S.muted && AC) { var a = new AC(); } } function endGame(){ S.over = true; }\n</script></body></html>`;
+  `function spawn(){ S.spawned = (S.spawned || 0) + 1; } setInterval(spawn, 1500); function beep(){ if (!S.muted && AC) { var a = new AC(); } } function endGame(){ S.over = true; }\n</script></body></html>`;
 
 check('isChessRequest spots chess', isChessRequest('3D holographic chess game where I can play the AI in a game of chess'));
 check('isChessRequest is false for other games', !isChessRequest('Build a brick-breaker game'));
@@ -247,7 +247,31 @@ check('validateChessApp rejects a flat 2D board with no AI', !validateChessApp(G
 check('validateChessApp accepts a 3D + AI split', validateChessApp(CHESS_PART1.replace(SPLIT_MARKER, '') + CHESS_PART2).ok);
 check('validateGameApp rejects a canvas-less app', !validateGameApp(GOOD_APP).ok);
 check('validateGameApp accepts a loop + audio + end-state split', validateGameApp(GAME_PART1.replace(SPLIT_MARKER, '') + GAME_PART2).ok);
-check('validateGameApp accepts "Play Again" + final score as the end state', validateGameApp(`<!DOCTYPE html><html><head><title>G</title></head><body><canvas id="c"></canvas><button id="mute">Mute</button><div>Final Score: 12</div><button>Play Again</button><script>var AC = new AudioContext(); function spawn(){} function loop(){ requestAnimationFrame(loop); } loop(); window.NVKGame = { state: function(){ return {}; }, start: function(){ spawn(); }, toggleMute: function(){} };</script></body></html>`).ok);
+// Round 11 (Dec 9, 2026): the live failures, as validator checks.
+// The fixtures above were updated to match the new rules (chess
+// part 1 gains a renderer + animate loop; the game part 1 gains a
+// keydown listener; the game part 2 gains a setInterval(spawn)
+// call; the line-250 game gains a keydown listener) — they are
+// mocks of MODEL OUTPUT, and the new prompts demand exactly those
+// lines, so a fixture without them no longer represents a valid
+// generated app. The checks below prove the OLD shapes fail.
+check('validateChessApp rejects a scene with no render loop (round-10 live failure)', !validateChessApp(
+  CHESS_PART1.replace(SPLIT_MARKER, '').replace(/var renderer = new THREE\.WebGLRenderer\(\); function animate\(\)\{ requestAnimationFrame\(animate\); renderer\.render\(scene, camera\); \} animate\(\); /, '') + CHESS_PART2,
+).ok);
+check('validateChessApp rejects a loop that never calls renderer.render', !validateChessApp(
+  CHESS_PART1.replace(SPLIT_MARKER, '').replace(/renderer\.render\(scene, camera\)/, 'renderer.clear()') + CHESS_PART2,
+).ok);
+check('validateGameApp rejects a spawn function defined but never called', !validateGameApp(
+  GAME_PART1.replace(SPLIT_MARKER, '') + GAME_PART2.replace('setInterval(spawn, 1500); ', ''),
+).ok);
+check('validateGameApp rejects a game with no keyboard listener', !validateGameApp(
+  GAME_PART1.replace(SPLIT_MARKER, '').replace(/window\.addEventListener\('keydown'[^;]+; /, '') + GAME_PART2,
+).ok);
+check('chess part 1 prompt demands the animation loop start in part 1', buildChessPart1Prompt('3D holographic chess game').includes('START the animation loop in part 1'));
+check('chess part 2 prompt demands the loop keep running', buildChessPart2Prompt('3D holographic chess game', 'tail').includes('animation loop MUST be running'));
+check('arcade part 1 prompt demands keydown listeners + canvas focus on start', buildGamePart1Prompt('arcade game').includes("addEventListener('keydown'") && buildGamePart1Prompt('arcade game').includes('canvas.focus()'));
+check('arcade part 2 prompt demands spawn actually called on a timer', buildGamePart2Prompt('arcade game', 'tail').includes('DEFINED but never called'));
+check('validateGameApp accepts "Play Again" + final score as the end state', validateGameApp(`<!DOCTYPE html><html><head><title>G</title></head><body><canvas id="c"></canvas><button id="mute">Mute</button><div>Final Score: 12</div><button>Play Again</button><script>var AC = new AudioContext(); window.addEventListener('keydown', function(){}); function spawn(){} function loop(){ requestAnimationFrame(loop); } loop(); window.NVKGame = { state: function(){ return {}; }, start: function(){ spawn(); }, toggleMute: function(){} };</script></body></html>`).ok);
 {
   // Round 5: a gateway timeout is a failed attempt, not a raw throw —
   // the builder retries once, then fails honestly as

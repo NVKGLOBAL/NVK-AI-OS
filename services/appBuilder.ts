@@ -447,6 +447,7 @@ export function buildChessPart1Prompt(request: string, compact = false): string 
     `- For 3D use the LOCAL three.js runtime — include <script type="importmap">{"imports":{"three":"./three-sandbox/three.module.min.js","three/addons/":"./three-sandbox/addons/"}}</script> and import from 'three' and 'three/addons/controls/OrbitControls.js'. Never a CDN, never an external script.\n` +
     `- Body HTML: a turn indicator, a move list, a status line, a New Game button.\n` +
     `- In <script type="module">: scene, camera, renderer, OrbitControls; a holographic board — 8x8 translucent glowing tiles on a dark background; 3D pieces built from simple primitives (boxes, cylinders, spheres, cones) — white pieces bright emissive, black pieces dark with a green rim glow; raycast click to select a piece and highlight its legal destination squares.\n` +
+    `- START the animation loop in part 1: define function animate(){ requestAnimationFrame(animate); renderer.render(scene, camera); } and call animate() before the split marker — the board MUST be visibly drawn before part 2 begins. A scene that is built but never rendered is a failure: the live round-10 chess app had a scene, a camera and HUD text but no loop, so the board stayed black.\n` +
     `- Do NOT define window.NVKChess in part 1 — part 2 defines it after the rules exist. If you define the hook here as stubs (/* TO BE IMPLEMENTED */, empty bodies), it stays stubbed and the game cannot be played.\n` +
     `- The click handler must call a move(from, to) function that part 2 will define — name it move and keep it global so part 2 can fill it in.\n` +
     `- Write the <head>, CSS, body HTML, and the FIRST HALF of the <script> — scene, board, pieces, selection — then STOP.\n` +
@@ -477,6 +478,7 @@ export function buildChessPart2Prompt(request: string, part1Tail: string, declar
     `- Return ONLY the continuation, starting right after ${SPLIT_MARKER}: finish the <script>, then close </script>, </body> and </html>.\n` +
     `- Do NOT repeat the doctype, <head>, CSS or body HTML from part 1, and do NOT repeat ${SPLIT_MARKER}.\n` +
     `- Part 2 must contain: the FULL chess rules — legal moves for every piece, check, checkmate, stalemate, castling, en passant, promotion to queen; an AI opponent that plays Black with minimax depth 2 and a material evaluation, moving automatically a short moment after White moves; applying a move moves the 3D piece mesh to its new square; the turn indicator, move list and status update on every move; a game-end banner on checkmate/stalemate/draw with the result; New Game resets the board.\n` +
+    `- The animation loop MUST be running when part 2 finishes: if part 1 already defined and called animate(), keep it running; if it did not, define and call it here (function animate(){ requestAnimationFrame(animate); renderer.render(scene, camera); } animate();) — the board must keep drawing every frame, or the game shows a black canvas.\n` +
     `- At the end of part 2, define window.NVKChess = { move(from,to), legalMoves(), status(), board(), turn() } WIRED to the real rules you just wrote — move(from,to) must actually move a piece and return true/false, legalMoves() must return the real legal moves, status() the real game status. The hook must actually play, never return empty values or stubs.\n` +
     `- Never use this.piece / this.board / this.anything inside an object literal — this is undefined there and the game throws on load. Use plain variables and the window.NVKChess hook instead.\n` +
     `- Keep it compact: under 90 lines, short names. Plain JavaScript in the module script only.\n` +
@@ -494,6 +496,7 @@ export function buildGamePart1Prompt(request: string, compact = false): string {
     `- Every element the script queries (getElementById, querySelector) MUST exist in the body HTML — never query for a button, canvas, or overlay you did not put in the HTML. A missing element throws on load and the game never starts.\n` +
     `- The game must be a REAL game, not a demo: a player the user controls, hazards/enemies, scoring, escalating difficulty, a win/lose end state, and instant replay. The first 10 seconds must teach the core mechanic through play, not a wall of rules text.\n` +
     `- Controls: mouse/touch follow AND WASD/arrow keys, plus click-and-hold or Spacebar for boost/overdrive. Touch must work on a phone (thumb reach, no hover-only controls).\n` +
+    `- Attach the keyboard listeners in part 1: window.addEventListener('keydown', …) and ('keyup', …) that record pressed keys and move the player from them every frame — keys must work the moment the game starts, inside the preview iframe as well as in a new tab. Part 2's start() must begin the requestAnimationFrame loop immediately and focus the canvas (canvas.focus()) so key input lands in the game, not the page.\n` +
     `- In the script: canvas setup + resize, input handlers, the game loop with delta time, the player entity. Do NOT define window.NVKGame in part 1 — part 2 defines it after the game state exists. A stubbed hook here stays stubbed.\n` +
     `- Write the <head>, CSS, body HTML, and the FIRST HALF of the <script> — setup, input, loop, player — then STOP.\n` +
     `- End part 1 with the exact line ${SPLIT_MARKER} on its own line and stop there. Do NOT write </script>, </body> or </html> in part 1.\n` +
@@ -522,7 +525,7 @@ export function buildGamePart2Prompt(request: string, part1Tail: string, declare
     `\nRules:\n` +
     `- Return ONLY the continuation, starting right after ${SPLIT_MARKER}: finish the <script>, then close </script>, </body> and </html>.\n` +
     `- Do NOT repeat the doctype, <head>, CSS or body HTML from part 1, and do NOT repeat ${SPLIT_MARKER}.\n` +
-    `- Part 2 must contain: hazards/enemies with clear visual telegraphs before they strike; the FIRST hazard MUST spawn within 2 seconds of start() and hazards must keep spawning continuously — the player must see something to dodge or collect within the first seconds, never an empty canvas. A game that spawns nothing for 15 seconds is a failure.
+    `- Part 2 must contain: hazards/enemies with clear visual telegraphs before they strike; the FIRST hazard MUST spawn within 2 seconds of start() and hazards must keep spawning continuously — the player must see something to dodge or collect within the first seconds, never an empty canvas. A game that spawns nothing for 15 seconds is a failure. A spawn function that is DEFINED but never called is a validation failure — actually call spawn() on a timer (setInterval) for the whole game, not just once, and make start() begin the requestAnimationFrame loop immediately.
 - At the end of part 2, define window.NVKGame = { state(), start(), toggleMute() } WIRED to the real game state — state() must return the live { score, lives, phase, over, muted }, start() must actually start/restart the game, toggleMute() must actually mute. The hook must actually play, never return empty values or stubs. a near-miss GRAZE bonus (skimming a hazard boosts the score multiplier and refills boost energy); a boost/overdrive that lets the player smash hazards for bonus points, with a short hit-stop freeze and screen shake on impact; escalating phases that cycle new hazard patterns every ~15 seconds; procedural Web Audio sound effects (pickup chimes that rise in pitch, graze shimmers, low shatter thumps) with the mute button working; collisions, scoring, game over with final score + high score saved on the device, and Play Again resetting cleanly.\n` +
     `- Create the AudioContext ONCE inside start() as a local variable (const audio = new AudioContext()) and use that variable everywhere — never write this.audio or this.background inside an object literal (this is undefined there and the game throws on load).\n` +
     `- Keep it compact: under 90 lines, short names. Plain JavaScript only.\n` +
@@ -547,6 +550,19 @@ export function validateChessApp(html: string): { ok: boolean; errors: string[] 
   if (!/stalemate/i.test(html)) errors.push('no stalemate handling');
   if (!/minimax|aiMove|computerMove|bestMove/i.test(html)) errors.push('no AI opponent — the game must play against the AI');
   if (!/window\.NVKChess/.test(html)) errors.push('no window.NVKChess hook — the game is not testable by automation');
+  // Round 11 (Dec 9, 2026, live failure #1 — chess draws black):
+  // the generated file built a scene, a camera, HUD text and the
+  // hook, but never started a render loop — and the mount reporter
+  // counted the HUD text as "rendered". A scene that is never drawn
+  // is not a game: require a frame loop (requestAnimationFrame or
+  // setAnimationLoop) that actually calls renderer.render. The
+  // part-1 prompt now demands the loop start in part 1, so a file
+  // that passes this check drew before part 2 began.
+  if (!/requestAnimationFrame\s*\(|setAnimationLoop\s*\(/.test(html)) {
+    errors.push('the 3D scene is never drawn — no animation loop (requestAnimationFrame / setAnimationLoop) starts a render');
+  } else if (!/\.render\s*\(/.test(html)) {
+    errors.push('the animation loop never calls renderer.render — the scene is built but never drawn');
+  }
   return { ok: errors.length === 0, errors };
 }
 
@@ -554,7 +570,23 @@ export function validateGameApp(html: string): { ok: boolean; errors: string[] }
   const errors: string[] = [];
   if (!/<canvas/i.test(html)) errors.push('no canvas — the game has no playfield');
   if (!/requestAnimationFrame/.test(html)) errors.push('no game loop (requestAnimationFrame)');
-  if (!/spawn/i.test(html)) errors.push('no spawn mechanism — hazards/enemies must spawn during play (the live Aether Drift run spawned nothing for 15 seconds)');
+  // Round 11 (Dec 9, 2026, live failure #2 — Aether Drift lone
+  // dot): the old check matched the WORD "spawn" anywhere, so a
+  // spawn function that was DEFINED but never called passed — the
+  // tested artifact had exactly that shape and sat with Score 0
+  // for 15s. Require a spawn CALL site (a call, or a timer that
+  // references a spawn function), not just the word, and require a
+  // keyboard listener — the game prompt demands WASD/arrow control,
+  // and the live run's keys did nothing.
+  const spawnCalls = (html.match(/spawn\w*\s*\(/gi) || []).length;
+  const spawnDefs = (html.match(/function\s+spawn\w*\s*\(/gi) || []).length;
+  const spawnScheduled = /(setInterval|setTimeout)\s*\([^)]*\bspawn\w*\b/.test(html);
+  if (spawnCalls - spawnDefs < 1 && !spawnScheduled) {
+    errors.push('no spawn call — a spawn function is defined but never called, so nothing ever appears (the live Aether Drift run spawned nothing for 15 seconds)');
+  }
+  if (!/addEventListener\s*\(\s*['"]keydown['"]/.test(html)) {
+    errors.push('no keyboard input — WASD/arrow keys must move the player (addEventListener(\'keydown\', …) on window)');
+  }
   if (!/AudioContext|webkitAudioContext/.test(html)) errors.push('no procedural audio (Web Audio)');
   if (!/mute/i.test(html)) errors.push('no mute control');
   if (!/game over|gameover|you lose|you lost|game finished|final score|play again/i.test(html)) errors.push('no game-over end state');

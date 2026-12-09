@@ -131,8 +131,14 @@ export function documentToMarkdown(
 
 /** Pure download payload for a stored document (no DOM, no Blob). */
 export function documentDownload(doc: StoredDocument): DocumentDownload {
+  // Round 11 (Dec 9, 2026): slugifyTitle keeps dots, so a title
+  // already ending in ".md" produced "round10_persistence_test.md.md"
+  // (seen in both the round-9 and round-10 live tests). Strip one
+  // trailing ".md" from the slug before appending — the title is
+  // left intact, every caller benefits.
+  const slug = slugifyTitle(doc.title).replace(/\.md$/i, '');
   return {
-    filename: `${slugifyTitle(doc.title)}.md`,
+    filename: `${slug}.md`,
     mimeType: 'text/markdown',
     content: documentToMarkdown(doc),
   };

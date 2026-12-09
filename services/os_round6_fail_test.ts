@@ -147,6 +147,14 @@ function legalMoves(piece){return [];}
 function minimax(depth){return 0;}
 function status(){ if (false) return 'stalemate'; return 'checkmate'; }
 window.NVKChess = { move: () => {}, getState: () => ({}) };
+// Round 11 (Dec 9, 2026): a chess file without a render loop is not
+// a valid generated app any more — the live round-10 chess app built
+// a scene and never drew it, and validateChessApp now requires the
+// loop + a renderer.render call. This mock of model output carries
+// the loop the new part-1 prompt demands (renderer + animate).
+var renderer = new THREE.WebGLRenderer();
+function animate(){ requestAnimationFrame(animate); renderer.render(scene, camera); }
+animate();
 `;
 const CHESS_TAIL = `
 </script>
@@ -186,7 +194,7 @@ check(
   assembledRepeat === null ? 'null' : String((assembledRepeat.match(/import \* as THREE from 'three';/g) ?? []).length),
 );
 // assembleSplitParts: part 2 starts with unfenced prose.
-const part2Prose = "Sure, here is the rest of the code:\nfunction minimax(depth){return 0;}\nfunction status(){ if (false) return 'stalemate'; return 'checkmate'; }\nwindow.NVKChess = { move: () => {}, getState: () => ({}) };\n</script>\n</body>\n</html>";
+const part2Prose = "Sure, here is the rest of the code:\nfunction minimax(depth){return 0;}\nfunction status(){ if (false) return 'stalemate'; return 'checkmate'; }\nwindow.NVKChess = { move: () => {}, getState: () => ({}) };\nvar renderer = new THREE.WebGLRenderer();\nfunction animate(){ requestAnimationFrame(animate); renderer.render(scene, camera); }\nanimate();\n</script>\n</body>\n</html>";
 const assembledProse = assembleSplitParts(part1, part2Prose);
 check(
   'split assembly survives leading prose in part 2',

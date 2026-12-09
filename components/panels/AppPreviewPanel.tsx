@@ -314,6 +314,19 @@ export function AppPreviewPanel() {
                 srcDoc={prepared.html}
                 className="mt-3 w-full bg-slate-950 rounded-lg border border-zinc-700"
                 style={{ height: 520 }}
+                // Round 11 (Dec 9, 2026, live failure #2): generated
+                // games must receive keyboard input inside the
+                // preview iframe. The iframe's contentWindow can
+                // take focus even with a srcdoc origin — a click
+                // into the game focuses it so WASD/arrows reach
+                // the game instead of the page.
+                onClick={() => {
+                  try {
+                    iframeRef.current?.contentWindow?.focus();
+                  } catch {
+                    /* cross-origin focus is allowed; ignore any error */
+                  }
+                }}
               />
             </>
           )}

@@ -57,14 +57,30 @@ export interface RenderAssessment {
  * tests — no parallel implementations to drift. Self-contained:
  * no external references, no template literals (the reporter embeds
  * it in a template string, so a ${} inside would interpolate).
+ *
+ * Round 11 (Dec 9, 2026, live failure #1 — chess): the old rule
+ * checked visible text FIRST, so a 3D app whose HUD text rendered
+ * ("Turn: White / Ready / New Game") reported rendered: true over a
+ * PURE BLACK WebGL canvas — the exact live false positive ("App
+ * started ✓ — content rendered", no board). Canvases decide now:
+ * text only counts when the app has NO canvas at all. A canvas that
+ * exists is the app; HUD text is chrome around it, not proof the
+ * app drew. A WebGL canvas returns rendered: null here — its pixels
+ * cannot be read back synchronously (the drawing buffer is cleared
+ * after present, so a later getImageData/drawImage reads black even
+ * for a drawing app — proven in a headless probe Dec 9). The async
+ * assessRenderedAsync below reads them in-frame instead.
  */
 export function assessRendered(doc: any): RenderAssessment {
   try {
     const body = doc && doc.body;
     if (!body) return { rendered: false, detail: 'no document body' };
     const text = String(body.innerText || '').trim();
-    if (text.length > 0) return { rendered: true, detail: 'visible text (' + text.length + ' chars)' };
     const canvases = body.querySelectorAll ? body.querySelectorAll('canvas') : [];
+    if (!canvases || canvases.length === 0) {
+      if (text.length > 0) return { rendered: true, detail: 'visible text (' + text.length + ' chars)' };
+      return { rendered: false, detail: 'no visible text and no canvas content' };
+    }
     let sawWebgl = false;
     for (let i = 0; i < canvases.length; i++) {
       const c = canvases[i];
@@ -95,19 +111,124 @@ export function assessRendered(doc: any): RenderAssessment {
         }
         // No 2D context — a WebGL canvas returns null for '2d' but a
         // context for 'webgl'. Its pixels cannot be read back
-        // (preserveDrawingBuffer is off), so it is unverifiable.
-        const gl = (c.getContext && (c.getContext('webgl') || c.getContext('webgl2'))) || null;
+        // (preserveDrawingBuffer is off), so it is unverifiable
+        // synchronously — assessRenderedAsync reads them in-frame.
+        const gl = (c.getContext && (c.getContext('webgl2') || c.getContext('webgl'))) || null;
         if (gl) sawWebgl = true;
       } catch (e) {
         /* canvas tainted or unreadable — try the next one */
       }
     }
     if (sawWebgl) return { rendered: null, detail: 'WebGL canvas present — pixels not verifiable from the preview' };
-    if (canvases.length > 0) return { rendered: false, detail: 'canvas present but nothing drawn (blank or solid fill)' };
-    return { rendered: false, detail: 'no visible text and no canvas content' };
+    return { rendered: false, detail: 'canvas present but nothing drawn (HUD text only, no painted pixels)' };
   } catch (e) {
     return { rendered: false, detail: 'render check failed: ' + String((e as Error)?.message || e) };
   }
+}
+
+/**
+ * Async rendered-content check for WebGL apps (round 11, Dec 9,
+ * 2026). A WebGL canvas with preserveDrawingBuffer off clears its
+ * drawing buffer after present, so any read AFTER the frame (a later
+ * getImageData, a drawImage into a 2D canvas, a screenshot-time
+ * readback from another task) returns transparent black even when
+ * the scene draws — proven in a headless probe Dec 9 (looping chess
+ * read back 0 non-black pixels via drawImage, 27% via in-frame
+ * readPixels, and a screenshot showed a real board). The only honest
+ * read is gl.readPixels inside a requestAnimationFrame callback that
+ * runs AFTER the app's own rAF render in the SAME frame, before the
+ * compositor clears the buffer. This samples up to 3 consecutive
+ * frames (an app whose first frame lands a frame late is not a
+ * failure) and reports false only when all three are black.
+ * Self-contained like assessRendered: no external references, no
+ * template literals — the reporter serializes it the same way.
+ * Honest limit: it verifies apps that render every frame (a loop).
+ * An app that renders exactly once at load and never again reads
+ * black here — the chess/game validators now require a loop, so
+ * that shape is out of contract for generated 3D apps.
+ */
+export function assessRenderedAsync(doc: any): Promise<RenderAssessment> {
+  const sync = assessRendered(doc);
+  if (sync.rendered !== null) return Promise.resolve(sync);
+  return new Promise((resolve) => {
+    let done = false;
+    function finish(a: RenderAssessment) {
+      if (!done) {
+        done = true;
+        resolve(a);
+      }
+    }
+    // Never hang the mount signal: if rAF never fires, fall back
+    // to the honest "unverifiable" instead of silence.
+    setTimeout(
+      () => finish({ rendered: null, detail: 'WebGL canvas present — pixels not verifiable from the preview' }),
+      2000,
+    );
+    const canvases = doc && doc.body && doc.body.querySelectorAll ? doc.body.querySelectorAll('canvas') : [];
+    let gl: any = null;
+    for (let i = 0; i < canvases.length; i++) {
+      try {
+        const g = canvases[i].getContext && (canvases[i].getContext('webgl2') || canvases[i].getContext('webgl'));
+        if (g) {
+          gl = g;
+          break;
+        }
+      } catch (e) {
+        /* try the next canvas */
+      }
+    }
+    if (!gl) {
+      finish({ rendered: null, detail: 'WebGL canvas present — pixels not verifiable from the preview' });
+      return;
+    }
+    let frames = 0;
+    function sample() {
+      frames++;
+      try {
+        const w = gl.drawingBufferWidth || 0;
+        const h = gl.drawingBufferHeight || 0;
+        if (w === 0 || h === 0) {
+          finish({ rendered: false, detail: 'WebGL canvas present but drew nothing (0x0 drawing buffer)' });
+          return;
+        }
+        const buf = new Uint8Array(w * h * 4);
+        gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+        const seen: Record<string, boolean> = {};
+        let distinct = 0;
+        let nonBlack = 0;
+        let total = 0;
+        const step = Math.max(1, Math.floor((w * h) / 4096));
+        for (let p = 0; p < w * h; p += step) {
+          total++;
+          const o = p * 4;
+          const key = buf[o] + ',' + buf[o + 1] + ',' + buf[o + 2];
+          if (!seen[key]) {
+            seen[key] = true;
+            distinct++;
+          }
+          if (buf[o] > 12 || buf[o + 1] > 12 || buf[o + 2] > 12) nonBlack++;
+        }
+        if (nonBlack > 0) {
+          finish({
+            rendered: true,
+            detail: 'WebGL canvas painted (' + distinct + '+ colors, ' + nonBlack + '/' + total + ' non-black sampled pixels)',
+          });
+          return;
+        }
+      } catch (e) {
+        finish({ rendered: null, detail: 'WebGL canvas present — pixels not verifiable from the preview' });
+        return;
+      }
+      if (frames >= 3) {
+        finish({ rendered: false, detail: 'WebGL canvas present but drew nothing (0 non-black pixels across 3 frames)' });
+        return;
+      }
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(sample);
+      else finish({ rendered: null, detail: 'WebGL canvas present — pixels not verifiable from the preview' });
+    }
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(sample);
+    else finish({ rendered: null, detail: 'WebGL canvas present — pixels not verifiable from the preview' });
+  });
 }
 
 export const MOUNT_REPORTER_SCRIPT = `<script>
@@ -123,6 +244,25 @@ export const MOUNT_REPORTER_SCRIPT = `<script>
 // function to a const named assessRendered makes the call resolve
 // no matter what the minifier names the function itself.
 const assessRendered = ${assessRendered.toString()};
+const assessRenderedAsync = ${assessRenderedAsync.toString()};
+// R11-2 (2026-12-09): esbuild wraps every named inner function
+// with __name(fn, "name") — and the reporter serializes
+// assessRenderedAsync via .toString() into this iframe, where the
+// bundler's __name helper does not exist, so the load handler's
+// promise rejected with "__name is not defined" and NO mount message
+// ever posted (proven by the round-11 headless probe: mount null for
+// both apps). A no-op __name shim here makes the serialized code
+// self-contained again, in dev and in the production bundle alike.
+var __name = function (fn) { return fn; };
+// R11-1 (2026-12-09, round-10 live failure #1): the load-time
+// mount signal used the SYNC check, which cannot read WebGL pixels
+// — it returned "unverifiable" for every 3D app, and the pre-round-11
+// sync rule ALSO counted HUD text first, so a black chess board with
+// "Turn: White / Ready / New Game" reported "App started ✓ — content
+// rendered". The load handler now waits for the async pixel check
+// (up to 3 in-frame readPixels samples; non-WebGL apps resolve
+// immediately, so nothing is delayed). The panel already maps
+// rendered: false to "App loaded but rendered nothing".
 window.addEventListener('error', function (ev) { try { parent.postMessage({ type: '${APP_ERROR_MESSAGE}', message: String(ev.message || (ev.error && ev.error.message) || 'unknown error') }, '*'); } catch (e) {} });
 // R9-2 (2026-12-08, round-8 live failure #2): a failed STATIC module
 // import (e.g. three.js not loading) fires an error event on the
@@ -135,7 +275,7 @@ window.addEventListener('error', function (ev) { try { parent.postMessage({ type
 // can say which file did not load instead of "Script error."
 window.addEventListener('error', function (ev) { try { var t = ev.target; if (t && t !== window && t.tagName === 'SCRIPT') { parent.postMessage({ type: '${APP_ERROR_MESSAGE}', message: 'module failed to load: ' + String(t.src || t.textContent || 'inline script') }, '*'); } } catch (e) {} }, true);
 window.addEventListener('unhandledrejection', function (ev) { try { parent.postMessage({ type: '${APP_ERROR_MESSAGE}', message: 'unhandled rejection: ' + String((ev.reason && ev.reason.message) || ev.reason || 'unknown') }, '*'); } catch (e) {} });
-window.addEventListener('load', function () { try { var a = assessRendered(document); parent.postMessage({ type: '${APP_MOUNTED_MESSAGE}', hasChess: !!window.NVKChess, hasGame: !!window.NVKGame, rendered: a.rendered, renderDetail: a.detail }, '*'); } catch (e) {} });
+window.addEventListener('load', function () { try { assessRenderedAsync(document).then(function (a) { parent.postMessage({ type: '${APP_MOUNTED_MESSAGE}', hasChess: !!window.NVKChess, hasGame: !!window.NVKGame, rendered: a.rendered, renderDetail: a.detail }, '*'); }); } catch (e) {} });
 </script>`;
 
 export interface PreparedPreview {
