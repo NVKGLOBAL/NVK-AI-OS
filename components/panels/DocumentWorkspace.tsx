@@ -4,7 +4,7 @@ import {
   FileText, Presentation, Download, Copy, Check, Sparkles, Plus,
   ChevronLeft, ChevronRight, Edit3, Eye, Layers, ShieldCheck, Share2
 } from 'lucide-react';
-import { documentStore, downloadDocument, type StoredDocument } from '../../services/DocumentStore';
+import { documentStore, downloadDocument, readLastDocumentId, storeLastDocumentId, type StoredDocument } from '../../services/DocumentStore';
 
 interface Slide {
   title: string;
@@ -62,15 +62,22 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
   // never matched the title of a document research had just created,
   // so the workspace always opened blank even though the document was
   // sitting in the store. A document handed in by id opens by id.
+  // Dec 8, 2026 (live failure #6): with no id handed in, the last
+  // opened document (localStorage pointer, services/DocumentStore)
+  // is the fallback — a reload reopens the document that was open
+  // instead of a blank untitled template. Title lookup is the last
+  // resort when neither pointer resolves.
   useEffect(() => {
     let cancelled = false;
     const load = async () => {
       try {
-        const stored = initialDocumentId
-          ? await documentStore.getDocument(initialDocumentId)
+        const idToLoad = initialDocumentId ?? readLastDocumentId();
+        const stored = idToLoad
+          ? (await documentStore.getDocument(idToLoad)) ?? (await documentStore.getDocumentByTitle(initialTitle))
           : await documentStore.getDocumentByTitle(initialTitle);
         if (cancelled || !stored) return;
         setDocId(stored.id);
+        storeLastDocumentId(stored.id);
         setLoadNote(`Loaded saved document from ${new Date(stored.updatedAt).toLocaleString()}.`);
         if (stored.type === 'pitch_deck' && stored.slides && stored.slides.length > 0) {
           setSlides(stored.slides);
@@ -101,9 +108,11 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
       const data = buildStoredDoc();
       if (docId) {
         await documentStore.updateDocument(docId, data);
+        storeLastDocumentId(docId);
       } else {
         const created = await documentStore.createDocument(data);
         setDocId(created.id);
+        storeLastDocumentId(created.id);
       }
       setSaveState('saved');
       setLoadNote(null);

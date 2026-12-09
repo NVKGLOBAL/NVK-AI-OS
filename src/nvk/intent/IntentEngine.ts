@@ -83,10 +83,23 @@ export class IntentEngine {
     // an app-like noun routes here. The noun list deliberately
     // excludes document/deck/presentation (rule 9 owns those) and
     // picture/image (rule 4 owns those).
+    // Dec 8, 2026 (live failure #3 — Aether Drift): "Tailored to test
+    // to see if an ai can make games people would play" classified
+    // `unknown` and was answered as a question. Two holes: the noun
+    // pattern used \bgame\b, which never matches the plural "games",
+    // and "visualization"/"simulation" were not nouns at all, so
+    // "Build an Orbiting Particles 3D visualization" also fell
+    // through. Nouns are plural-tolerant now, and a game noun with a
+    // creation verb anywhere in the prompt routes here even without
+    // "build/make" adjacency ("can make games", "a game people would
+    // play"). Keep isGameRequest() in services/appBuilder in sync —
+    // the builder's own game detection must match this rule.
     else if (
       p.includes('chess game') ||
       p.includes('write code') ||
-      /\b(build|make|create|code|program|develop)\b.{0,40}\b(app|application|game|website|web app|tool|tracker|timer|calculator|dashboard|chess|todo)\b/.test(p)
+      /\b(build|make|create|code|program|develop)\b.{0,40}\b(apps?|applications?|games?|websites?|web apps?|tools?|trackers?|timers?|calculators?|dashboards?|chess|todos?|visualizations?|simulations?|animations?|particles?)\b/.test(p) ||
+      /\b(make|build|create|develop|design)\b.{0,30}\bgames?\b/.test(p) ||
+      /\bgames?\b.{0,30}\b(people would play|playable|fun to play)\b/.test(p)
     ) {
       intent = 'software_generation';
       objective = prompt;

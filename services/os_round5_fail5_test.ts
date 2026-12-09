@@ -123,8 +123,14 @@ check(
 );
 const unknownApp = dispatchPanelCommand('open the Moon Base simulator in App Preview');
 check(
-  'opening an unbuilt app falls back to the honest panel refusal (no fake open)',
-  unknownApp.handled === true && unknownApp.ok === false && (unknownApp.reason ?? '').includes("couldn't find a panel"),
+  // Dec 8, 2026 (round-6 live failure #4): the old wording ("couldn't
+  // find a panel") was itself the lie — the user named an APP, not a
+  // panel. The honest refusal names the missing app, lists what IS
+  // built, and opens App Preview so the user sees the real list.
+  'opening an unbuilt app names the missing app and opens App Preview (no fake open, no panel lie)',
+  unknownApp.handled === true && unknownApp.ok === false &&
+    (unknownApp.reason ?? '').includes('No built app matches') &&
+    bridgeCalls.includes('open:AppPreviewPanel'),
   JSON.stringify(unknownApp),
 );
 

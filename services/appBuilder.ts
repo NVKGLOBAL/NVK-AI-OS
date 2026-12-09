@@ -136,8 +136,38 @@ export function validateAppHtml(html: string): { ok: boolean; errors: string[] }
       errors.push('import map is not valid JSON');
     }
   }
+  // Dec 8, 2026 (live failure #2 — chess): a literal `</script>`
+  // inside the JavaScript (a string, a template, an innerHTML blob)
+  // closes the script element early in the real browser, and the
+  // rest of the code renders as visible page text — the exact live
+  // symptom ("function legalMoves(piece)..." shown as text, no
+  // board). The non-greedy extractor below would silently swallow
+  // it, so the balance is checked on the raw file first: every
+  // `</script>` must close a `<script>` that opened.
+  const scriptOpens = (html.match(/<script[\s>]/gi) ?? []).length;
+  const scriptCloses = (html.match(/<\/script\s*>/gi) ?? []).length;
+  if (scriptOpens !== scriptCloses) {
+    errors.push(`unbalanced <script> tags (${scriptOpens} open, ${scriptCloses} close) — the code likely contains a literal </script> that ends the script early and shows the rest as page text`);
+  }
   const scripts = [...html.matchAll(/<script(?![^>]*\bsrc\b)[^>]*>([\s\S]*?)<\/script>/gi)];
   if (scripts.length === 0) errors.push('no inline <script> — the app has no behavior');
+  // Dec 8, 2026 (live failure #2 — chess): a module script that
+  // does `import ... from 'three'` with NO import map passes every
+  // other check, then dies at runtime ("Failed to resolve module
+  // specifier 'three'") — static body, no board. A bare specifier
+  // needs the local import map; a CDN specifier is an external
+  // script by another name and is rejected like <script src>.
+  const hasImportMap = /<script[^>]*type\s*=\s*["']importmap["']/i.test(html);
+  const moduleCode = scripts
+    .filter((m) => /type\s*=\s*["']module["']/i.test(m[0]))
+    .map((m) => m[1])
+    .join('\n');
+  if (/from\s*['"]three['"]/.test(moduleCode) && !hasImportMap) {
+    errors.push("bare import from 'three' with no import map — the 3D code cannot load (add the local three-sandbox import map)");
+  }
+  if (/from\s*['"]https?:\/\//i.test(moduleCode)) {
+    errors.push('external CDN import in a module script — apps must be self-contained (use the local three-sandbox import map)');
+  }
   for (const m of scripts) {
     const tag = m[0];
     const code = m[1];
@@ -201,13 +231,32 @@ export function validateAppHtml(html: string): { ok: boolean; errors: string[] }
 export function extractHtml(text: string): string | null {
   if (!text) return null;
   let t = text.trim();
-  const fenced = t.match(/```(?:html)?\s*([\s\S]*?)```/i);
-  if (fenced) t = fenced[1].trim();
+  // Dec 8, 2026 (live failure #2 — chess): the old code took the
+  // FIRST fenced block. A reply that explains with a code snippet
+  // first, or wraps the file in several fences, handed back the wrong
+  // block (or a block of prose). Take the fenced block that actually
+  // contains the document — the longest fenced block holding a
+  // doctype — and fall back to the whole reply only when no fence
+  // holds one. Any fence markers left after the slice are stripped:
+  // a ``` left inside the file lands in the preview as visible text.
+  const fences = [...t.matchAll(/```(?:html)?\s*([\s\S]*?)```/gi)];
+  let fenced: string | null = null;
+  for (const m of fences) {
+    const inner = (m[1] ?? '').trim();
+    if (/<!doctype html>/i.test(inner) && (fenced === null || inner.length > fenced.length)) {
+      fenced = inner;
+    }
+  }
+  if (fenced !== null) t = fenced;
+  else if (fences.length > 0) t = (fences[0]?.[1] ?? '').trim();
   const start = t.search(/<!doctype html>/i);
   if (start < 0) return null;
   const end = t.toLowerCase().lastIndexOf('</html>');
   if (end < 0) return null;
-  return t.slice(start, end + '</html>'.length);
+  return t
+    .slice(start, end + '</html>'.length)
+    .replace(/```[a-z]*\s*/gi, '')
+    .trim();
 }
 
 export function buildGatewayPrompt(request: string): string {
@@ -514,23 +563,98 @@ export function declaredInPart1(code: string): { names: string[]; elementIds: st
  * or re-opens the script tag despite the prompt — strip a leading
  * doctype/head/body and a leading </script> opener duplication, then
  * join at the marker. Returns null when either part is missing.
+ *
+ * Dec 8, 2026 (live failure #2 — chess): two part-2 shapes the old
+ * strip mishandled, both reproduced in a node harness before this
+ * fix:
+ *  - part 2 repeats the WHOLE document: the old strip removed
+ *    everything through <body> but left the repeated body's divs
+ *    sitting INSIDE part 1's still-open <script> — "Unexpected
+ *    token '<'", split failed, the game never built.
+ *  - part 2 starts with unfenced prose ("Sure, here is the rest…"):
+ *    the prose landed inside the open script — "Unexpected
+ *    identifier 'is'", same failure.
+ * A repeated document is now cut at its LAST <script> (the game
+ * script; part 1 already carries the import map and head), and
+ * leading prose lines are dropped until the first code-like line.
  */
 export function assembleSplitParts(part1: string, part2: string): string | null {
   if (!part1 || !part2) return null;
   const fenced = (t: string) => {
-    const m = t.match(/```(?:html)?\s*([\s\S]*?)```/i);
-    return m ? m[1].trim() : t.trim();
+    const blocks = [...t.matchAll(/```(?:html)?\s*([\s\S]*?)```/gi)];
+    if (blocks.length === 0) return t.trim();
+    // The block holding the document (or the longest one) wins — the
+    // first fence is often a prose snippet, not the file.
+    let best: string | null = null;
+    for (const m of blocks) {
+      const inner = (m[1] ?? '').trim();
+      if (/<!doctype html>/i.test(inner) && (best === null || inner.length > best.length)) best = inner;
+    }
+    return (best ?? blocks[0]?.[1] ?? '').trim();
   };
   let p1 = fenced(part1);
   let p2 = fenced(part2);
   const markerAt = p1.indexOf(SPLIT_MARKER);
   if (markerAt >= 0) p1 = p1.slice(0, markerAt).trimEnd();
+  // A repeated whole document in part 2: keep only from its LAST
+  // <script> — everything before that (doctype, head, import map,
+  // body markup) would otherwise land inside part 1's open script
+  // as invalid JavaScript. Part 1 already carries the head.
+  if (/<!doctype html>/i.test(p2)) {
+    const lastScript = p2.toLowerCase().lastIndexOf('<script');
+    if (lastScript >= 0) p2 = p2.slice(lastScript);
+  }
   // Part 2 must not re-open the document or the script.
   p2 = p2.replace(/^\s*<!doctype html>[\s\S]*?<body[^>]*>/i, '').replace(/^\s*<script[^>]*>/i, '');
+  // Leading prose ("Sure, here is the rest of the code:") is not
+  // code: drop leading lines until the first line that starts like
+  // JavaScript or markup. A continuation that starts mid-expression
+  // (a closing brace, a comma, a string) is code, not prose.
+  p2 = stripLeadingProse(p2);
   // If part 1 ended mid-script, part 2 must not close a script it
   // never opened — a leading </script> in part 2 after stripping is
   // kept only when part 1 already closed one (it never does by design).
-  return `${p1}\n${p2.trim()}`;
+  const joined = `${p1}\n${p2.trim()}`;
+  // A repeated document re-declares its imports: `import * as THREE`
+  // twice in one module is a SyntaxError at runtime ("Identifier
+  // 'THREE' has already been declared"), and the validator strips
+  // import lines before its syntax check, so it cannot catch it.
+  // Drop byte-identical single-line import statements after the
+  // first — they are always redundant. Multi-line imports never
+  // match the pattern and are left alone.
+  return dedupeImportLines(joined);
+}
+
+/** Drop repeated identical single-line `import … from '…'` lines,
+ * keeping the first. A repeated document re-declares its imports;
+ * the duplicate is a runtime SyntaxError, not a second import. */
+export function dedupeImportLines(html: string): string {
+  const seen = new Set<string>();
+  return html
+    .split('\n')
+    .filter((line) => {
+      if (!/^\s*import\s+.*\bfrom\s+['"][^'"]+['"]\s*;?\s*$/.test(line)) return true;
+      const key = line.trim();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .join('\n');
+}
+
+/** Drop leading prose lines from a code continuation. A line counts
+ * as code when it starts with a JavaScript/markup token; anything
+ * else at the top is the model talking, not the file. */
+export function stripLeadingProse(code: string): string {
+  const lines = code.split('\n');
+  const codeStart =
+    /^\s*(\/\/|\/\*|\*|function\b|let\b|const\b|var\b|return\b|if\b|for\b|while\b|switch\b|class\b|import\b|export\b|window\.|document\.|this\.|await\b|async\b|try\b|catch\b|throw\b|new\b|[\}\)\];,=+\-*/<>&|?:!'"`$]|[A-Za-z_$][\w$]*\s*(\(|\.|=|\+|-|;|:))/;
+  let i = 0;
+  while (i < lines.length && lines[i]!.trim().length > 0 && !codeStart.test(lines[i]!)) i++;
+  // Only strip when real code follows — a continuation that is all
+  // prose is left alone so validation (not this strip) rejects it.
+  if (i > 0 && i < lines.length) return lines.slice(i).join('\n');
+  return code;
 }
 
 /**

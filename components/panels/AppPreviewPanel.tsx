@@ -1,9 +1,10 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { artifactRegistry, Artifact } from '../../src/nvk/artifacts/ArtifactRegistry';
 import { nvkEventBus } from '../../src/nvk/events/NVKEventBus';
 import { readCloudEnabled, setCloudEnabled } from '../../services/appBuilder';
 import { deployApp, repoNameFor } from '../../services/appDeploy';
 import { APP_PREVIEW_SELECT_EVENT, readSelectedAppPreviewArtifact } from '../../services/appPreviewSelection';
+import { preparePreviewHtml, APP_MOUNTED_MESSAGE, APP_ERROR_MESSAGE } from '../../services/appPreview';
 
 /**
  * App Preview panel — the builder's front end (Dec 8, 2026 upgrade).
@@ -70,6 +71,14 @@ export function AppPreviewPanel() {
   const [deployStatus, setDeployStatus] = useState<string>('');
   const [deployUrl, setDeployUrl] = useState<string>('');
   const [deploying, setDeploying] = useState(false);
+  // Dec 8, 2026 (live failure #2 — chess): the preview used to show a
+  // black page for a broken app with no signal at all. The injected
+  // mount reporter (services/appPreview) posts started/error to the
+  // parent; this is the honest status line for it. 'waiting' + a 5s
+  // timeout covers the silent case (no signal at all).
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const [mountStatus, setMountStatus] = useState<'waiting' | 'started' | 'error' | 'timeout'>('waiting');
+  const [mountError, setMountError] = useState<string>('');
 
   const refresh = useCallback(() => {
     setApps(loadApps());
@@ -108,13 +117,45 @@ export function AppPreviewPanel() {
   const badge = selected ? engineBadge(selected.metadata?.engine) : null;
   const features = (selected?.metadata?.features as string[] | undefined) || [];
 
+  // Instrumented preview copy: <base href> so relative imports
+  // (three-sandbox) resolve in srcDoc AND in the blob tab, plus the
+  // mount reporter. Invalid content is refused here with its real
+  // errors — the panel shows them instead of a black iframe.
+  const prepared = useMemo(
+    () => (selected?.content ? preparePreviewHtml(selected.content) : { html: '', errors: [] }),
+    [selected?.id, selected?.content], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+
   useEffect(() => {
     if (selected) setRepo(repoNameFor(selected.title));
   }, [selected?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Mount-status listener: only accept messages from this iframe.
+  useEffect(() => {
+    if (!selected) return;
+    setMountStatus('waiting');
+    setMountError('');
+    const timer = window.setTimeout(() => {
+      setMountStatus((s) => (s === 'waiting' ? 'timeout' : s));
+    }, 5000);
+    const onMessage = (ev: MessageEvent) => {
+      if (ev.source !== iframeRef.current?.contentWindow) return;
+      if (ev.data?.type === APP_MOUNTED_MESSAGE) setMountStatus('started');
+      if (ev.data?.type === APP_ERROR_MESSAGE) {
+        setMountStatus('error');
+        setMountError(String(ev.data?.message || 'unknown error'));
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('message', onMessage);
+    };
+  }, [selected?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const openInNewTab = () => {
-    if (!selected?.content) return;
-    const blob = new Blob([selected.content], { type: 'text/html' });
+    if (!prepared.html) return;
+    const blob = new Blob([prepared.html], { type: 'text/html' });
     const url = URL.createObjectURL(blob);
     window.open(url, '_blank', 'noopener');
   };
@@ -198,17 +239,54 @@ export function AppPreviewPanel() {
             Preview is sandboxed: the app runs, but device storage is off inside the preview. Download or deploy it for the full experience.
           </p>
 
-          <iframe
-            key={selected.id}
-            title={selected.title}
-            sandbox="allow-scripts"
-            srcDoc={selected.content || ''}
-            className="mt-3 w-full bg-white rounded-lg border border-zinc-700"
-            style={{ height: 520 }}
-          />
+          {prepared.errors.length > 0 ? (
+            <div className="mt-3 rounded-lg border border-red-800 bg-red-950/60 p-4">
+              <p className="font-semibold text-red-300">This app did not pass validation — it is not shown as a blank page.</p>
+              <ul className="mt-2 list-disc pl-5 text-sm text-red-200">
+                {prepared.errors.map((e) => (
+                  <li key={e}>{e}</li>
+                ))}
+              </ul>
+              <p className="mt-2 text-sm text-zinc-300">Ask NVK to rebuild “{selected.title}” — the builder will try again with these errors in its repair prompt.</p>
+            </div>
+          ) : (
+            <>
+              <p
+                className={`mt-3 text-sm font-semibold ${
+                  mountStatus === 'started'
+                    ? 'text-emerald-400'
+                    : mountStatus === 'error' || mountStatus === 'timeout'
+                      ? 'text-red-400'
+                      : 'text-zinc-400'
+                }`}
+              >
+                {mountStatus === 'started'
+                  ? 'App started ✓'
+                  : mountStatus === 'error'
+                    ? `App failed to start: ${mountError}`
+                    : mountStatus === 'timeout'
+                      ? 'No start signal from the app after 5s — it may have failed to load. Check the browser console, or rebuild it.'
+                      : 'Loading app…'}
+              </p>
+              <iframe
+                key={selected.id}
+                ref={iframeRef}
+                title={selected.title}
+                sandbox="allow-scripts"
+                srcDoc={prepared.html}
+                className="mt-3 w-full bg-white rounded-lg border border-zinc-700"
+                style={{ height: 520 }}
+              />
+            </>
+          )}
 
           <div className="mt-3 flex gap-2 flex-wrap">
-            <button onClick={openInNewTab} className="px-4 py-2 rounded-lg bg-amber-400 text-black font-bold">
+            <button
+              onClick={openInNewTab}
+              disabled={!prepared.html}
+              className="px-4 py-2 rounded-lg bg-amber-400 text-black font-bold disabled:opacity-50"
+              title={prepared.html ? 'Open in new tab' : 'This app failed validation and cannot be opened'}
+            >
               Open in new tab
             </button>
             <button onClick={download} className="px-4 py-2 rounded-lg bg-zinc-700 font-bold">

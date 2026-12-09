@@ -74,8 +74,11 @@ export const AGENT_CORE_FRAGMENT_SHADER = /* glsl */ `
                + smoothstep(0.60, 1.0, stream2) * 0.55;
     float pulse = 0.88 + 0.12 * sin(uTime * 2.0);
     // Green-dominant by construction: blue stays under half of green
-    // everywhere, red is near zero. No cyan wash.
-    vec3 deepGreen = vec3(0.02, 0.38, 0.14);
+    // everywhere, red is near zero. No cyan wash. Dec 8, 2026 (live
+    // failure #1): the deep band was too bright (0.38 green) — with
+    // any additive light on top it read as pale sage, not a stream.
+    // Darker deep band = the bright streams read against it.
+    vec3 deepGreen = vec3(0.02, 0.30, 0.12);
     vec3 brightGreen = vec3(0.04, 1.00, 0.42);
     vec3 col = mix(deepGreen, brightGreen, clamp(flow, 0.0, 1.0));
     col += vec3(0.05, 0.90, 0.40) * rim * 0.85;
@@ -83,6 +86,43 @@ export const AGENT_CORE_FRAGMENT_SHADER = /* glsl */ `
     gl_FragColor = vec4(col, 1.0);
   }
 `;
+
+/**
+ * Rim-only atmosphere shaders (Dec 8, 2026, live failure #1). The old
+ * atmosphere was a uniform additive sphere (opacity 0.45) that sat in
+ * FRONT of the core and added ~0.45 green across the whole disc,
+ * lifting the dark bands to bright mint and collapsing band contrast
+ * — the flat pale sage disc the live test saw. A fresnel rim is
+ * transparent at the disc centre (facing the camera) and bright only
+ * at the silhouette, so the halo survives and the streams stay legible.
+ */
+export const AGENT_CORE_ATMOSPHERE_VERTEX_SHADER = /* glsl */ `
+  varying vec3 vNormal;
+  void main() {
+    vNormal = normalize(normalMatrix * normal);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+export const AGENT_CORE_ATMOSPHERE_FRAGMENT_SHADER = /* glsl */ `
+  uniform vec3 uColor;
+  uniform float uIntensity;
+  varying vec3 vNormal;
+  void main() {
+    vec3 n = normalize(vNormal);
+    float facing = clamp(dot(n, vec3(0.0, 0.0, 1.0)), 0.0, 1.0);
+    float rim = pow(1.0 - facing, 2.5);
+    gl_FragColor = vec4(uColor, rim * uIntensity);
+  }
+`;
+
+/**
+ * Particle point size in world units (Dec 8, 2026, live failure #1).
+ * The old 0.035 rendered ~0.6px at the Split camera distance (20) —
+ * the particle shell was invisible. 0.16 renders ~2.7px: visible
+ * points that still read as a lattice, not blobs.
+ */
+export const AGENT_CORE_PARTICLE_SIZE = 0.16;
 
 /**
  * Particle-shell radius for a core of radius `size`. The old cloud used
@@ -195,6 +235,26 @@ export const AgentCore: React.FC<AgentCoreProps> = ({
     [],
   );
 
+  // Rim-only atmosphere: same fresnel trick as the core's rim, so the
+  // halo is a ring around the silhouette, never a wash over the disc.
+  // Recreated when the state colour changes (the core stays green; the
+  // halo takes the state colour, as the old basic material did).
+  const atmosphereMaterial = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        vertexShader: AGENT_CORE_ATMOSPHERE_VERTEX_SHADER,
+        fragmentShader: AGENT_CORE_ATMOSPHERE_FRAGMENT_SHADER,
+        uniforms: {
+          uColor: { value: new THREE.Color(stateConfig.color) },
+          uIntensity: { value: 0.85 },
+        },
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    [stateConfig.color],
+  );
+
   // Round 5: the guard quality is authoritative for particle count.
   // The old line read only the GLOBAL performanceTier, so when the
   // guard stepped to minimal the core still rendered 600 particles —
@@ -277,16 +337,14 @@ export const AgentCore: React.FC<AgentCoreProps> = ({
         document.body.style.cursor = 'default';
       }}
     >
-      {/* 1. Core Atmosphere / Volumetric Glow Aura (additive blending for bright sovereign green glow) */}
+      {/* 1. Core Atmosphere / Volumetric Glow Aura — rim-only shader.
+          The old uniform additive sphere (opacity 0.45) washed the
+          core's stream bands into a flat pale disc (live failure #1);
+          a fresnel rim is transparent over the disc centre, so the
+          halo rings the silhouette and the streams stay legible. */}
       <mesh ref={atmosphereRef}>
         <sphereGeometry args={[size * 1.35, 32, 32]} />
-        <meshBasicMaterial
-          color={stateConfig.color}
-          transparent
-          opacity={0.45}
-          blending={THREE.AdditiveBlending}
-          depthWrite={false}
-        />
+        <primitive object={atmosphereMaterial} attach="material" />
       </mesh>
 
       {/* 2. Central core: structured green shader, NOT a flat basic
@@ -362,10 +420,10 @@ export const AgentCore: React.FC<AgentCoreProps> = ({
         </bufferGeometry>
         <pointsMaterial
           color={stateConfig.color}
-          size={0.035}
+          size={AGENT_CORE_PARTICLE_SIZE}
           sizeAttenuation={true}
           transparent
-          opacity={0.8}
+          opacity={0.9}
           blending={THREE.AdditiveBlending}
           depthWrite={false}
         />

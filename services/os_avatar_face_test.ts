@@ -102,7 +102,12 @@ const genSrc = readFileSync('components/panels/CodexAvatarGeneratorPanel.tsx', '
 check('immersive orb renders the avatar face', orbSrc.includes('<NvkAvatarFace mode={avatarModeForOrbState(nvkOrbState)} />'));
 check('black fallback shows the avatar face', orbSrc.includes('The face stays even when 3D is down'));
 check('context-lost screen shows the avatar face', orbSrc.includes('<NvkAvatarFace mode="still" />'));
-check('split-stage orb renders the compact avatar face', appSrc.includes('<NvkAvatarFace') && appSrc.includes('size="compact"'));
+// Dec 8, 2026 (round-6 live failure #1): the split-stage face was
+// 'compact' (76px) over an ~86px core — it covered ~88% of the
+// diameter and hid the streams, so the live core read as "a small
+// black NVK face disc". 'mini' (44px) marks the centre and leaves
+// the core visible around it.
+check('split-stage orb renders the mini avatar face (leaves the core visible)', appSrc.includes('<NvkAvatarFace') && appSrc.includes('size="mini"'));
 check('avatar overlay never blocks stage taps', orbSrc.includes('z-20 pointer-events-none') || orbSrc.includes('pointer-events-none'));
 
 // 4 — still-image only: no video elements, no mp4 references; BASE_URL paths.

@@ -28,7 +28,7 @@ import { answerCatalogQuestion } from '../../lib/catalogLookup';
 import { NVK_PRODUCT_FACTS } from '../../lib/nvkProductFacts';
 import { liveEventText, runtimeEventText } from '../../services/liveFeedFormat';
 import { latestLiveEventLine, shouldAutofocusInput, clampConsolePosition, HEADER_CLEARANCE_PX } from '../../lib/mobileWorkspace';
-import { tryAnswerMath, isSearchQuestion, answerSearchQuestion, needsNoModelReply, NO_MODEL_REPLY, GATEWAY_OFFLINE_REPLY } from '../../services/osNoModelAnswers';
+import { tryAnswerMath, isSearchQuestion, answerSearchQuestion, needsNoModelReply, NO_MODEL_REPLY, GATEWAY_OFFLINE_REPLY, stripEvidenceFromBrainText, BRAIN_NO_CLAIMS_INSTRUCTION } from '../../services/osNoModelAnswers';
 import { intentEngine } from '../../src/nvk/intent/IntentEngine';
 
 interface NVKCommandLayerProps {
@@ -44,6 +44,16 @@ interface NVKCommandLayerProps {
       (grid/2d) mode on desktop the console docks at the bottom instead
       of floating top-left over the grid's first tile. */
   workspaceMode?: string;
+  /**
+   * Dec 8, 2026 (live failure #5): true while a panel is open in
+   * front (a focused floating panel or any pinned panel / split-bed
+   * tab). While a panel is in front the console must never
+   * auto-expand over it, and an open panel collapses an expanded
+   * console — a control the user cannot reach might as well not
+   * exist. A later manual expand is the user's choice and is
+   * respected. Passed from App.tsx.
+   */
+  isPanelInFront?: boolean;
 }
 
 const SUGGESTED_COMMANDS = [
@@ -78,7 +88,8 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
   activeWorkflow,
   activitySteps = [],
   currentStatusText = 'Ready for instruction',
-  workspaceMode = 'immersive'
+  workspaceMode = 'immersive',
+  isPanelInFront = false
 }) => {
   const { isModelLoaded, loadModel, loadStatus, generateText, isCloudMode, freeCloudEnabled } = useLocalLLM();
   // S5 (2026-11-22): shared mobile breakpoint. On mobile the layer docks
@@ -117,6 +128,12 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
   });
 
   const isDraggingRef = useRef(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  // Dec 8, 2026 (live failure #5): Desk mode docks the console at
+  // bottom 124px and it could not be dragged away from the panel bed
+  // it covered. Dragging the header undocks it (floating position
+  // from its current on-screen rect); Reset Position re-docks it.
+  const [isUndocked, setIsUndocked] = useState(false);
   const dragStartRef = useRef<{ startX: number; startY: number; posX: number; posY: number }>({
     startX: 0,
     startY: 0,
@@ -176,15 +193,26 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
 
   const handlePointerDown = (e: React.PointerEvent) => {
     // S5: no floating position to drag on mobile — the layer is docked.
-    // Round-3: Desk mode docks it too.
-    if (isMobile || isDeskMode) return;
+    if (isMobile) return;
+    // Dec 8, 2026 (live failure #5): Desk mode docks the console, but
+    // the dock could not be dragged away from the panel bed it covered.
+    // Dragging the header in Desk mode undocks it first: the console
+    // takes its current on-screen rect as its floating position and
+    // drags from there. Reset Position re-docks it.
+    let pos = position;
+    if (isDeskMode && !isUndocked) {
+      const rect = rootRef.current?.getBoundingClientRect();
+      pos = rect ? { x: Math.round(rect.left), y: Math.round(rect.top) } : { x: 24, y: HEADER_CLEARANCE_PX };
+      setPosition(pos);
+      setIsUndocked(true);
+    }
     // Only allow drag from header/handle
     isDraggingRef.current = true;
     dragStartRef.current = {
       startX: e.clientX,
       startY: e.clientY,
-      posX: position.x,
-      posY: position.y
+      posX: pos.x,
+      posY: pos.y
     };
     (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
   };
@@ -215,6 +243,9 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
     // the old {24, 24} reset put the header row back under the top bar.
     const defaultPos = { x: 24, y: HEADER_CLEARANCE_PX };
     setPosition(defaultPos);
+    // Dec 8, 2026 (live failure #5): Reset re-docks a Desk-mode
+    // console that was undocked by dragging.
+    setIsUndocked(false);
     try {
       localStorage.setItem('nvk_command_layer_pos', JSON.stringify(defaultPos));
     } catch (e) {}
@@ -255,10 +286,28 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
   useEffect(() => {
     const grew = history.length > historyLenRef.current;
     historyLenRef.current = history.length;
-    if (grew && isMinimized && history.length > 0 && history[history.length - 1].role === 'nvk') {
+    // Dec 8, 2026 (live failure #5): never auto-expand over a panel
+    // in front — the expanded sheet grows up from bottom 124px and
+    // covers the panel bed's centre (FILE SYSTEM tab, Refresh File
+    // Index, "Switch to Edit" were all unclickable). The reply stays
+    // in history; the minimized bar shows it on tap.
+    if (grew && isMinimized && !isPanelInFront && history.length > 0 && history[history.length - 1].role === 'nvk') {
       setIsMinimized(false);
     }
-  }, [history, isMinimized]);
+  }, [history, isMinimized, isPanelInFront]);
+
+  // Dec 8, 2026 (live failure #5): a panel opening in front while
+  // the console is expanded collapses the console, so the panel's
+  // controls stay reachable. Only the false→true transition
+  // collapses — a manual expand afterwards is the user's choice and
+  // is respected (the effect does not fire again until the panel
+  // state changes).
+  const panelInFrontRef = useRef(isPanelInFront);
+  useEffect(() => {
+    const was = panelInFrontRef.current;
+    panelInFrontRef.current = isPanelInFront;
+    if (!was && isPanelInFront && !isMinimized) setIsMinimized(true);
+  }, [isPanelInFront, isMinimized]);
 
   // Phone fix (2026-11-27): Focus NVK / Reset Viewport in the 3D HUD
   // collapse the console on phones so the orb they reveal is actually
@@ -500,9 +549,14 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
   // caller renders the honest offline message, never a fabricated answer.
   // Precedence (local model / key / gateway) lives in generateText.
   const askBrain = useCallback(async (prompt: string): Promise<string | null> => {
+    // Dec 8, 2026 (live failure #4 — false COMPLETED): history fed to
+    // the brain is stripped of Evidence blocks and save claims first —
+    // the model was mimicking them and hallucinating saves for things
+    // never built. The system prompt carries the same no-claims guard.
     const gatewayHistory = history
       .filter((m) => m.text && m.text.trim())
-      .map((m) => ({ role: (m.role === 'user' ? 'user' : 'assistant') as 'user' | 'assistant', content: m.text }));
+      .map((m) => ({ role: (m.role === 'user' ? 'user' : 'assistant') as 'user' | 'assistant', content: stripEvidenceFromBrainText(m.text) }))
+      .filter((m) => m.content.trim().length > 0);
     // Fix round (2026-11-27): product facts reach EVERY engine — the
     // gateway call carried none, so product questions got "I don't have
     // verified details". The deterministic lookup (handleSendCommand)
@@ -514,7 +568,7 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
     eventBus.publish({ type: 'ACTION_STARTED', actionId: 'chat', description: `Answering: "${short}"` });
     const text = await generateText(
       prompt,
-      `You are NVK, the central intelligence of the NVK OS. Answer helpfully and concisely.\n\n${NVK_PRODUCT_FACTS}`,
+      `You are NVK, the central intelligence of the NVK OS. Answer helpfully and concisely.\n\n${BRAIN_NO_CLAIMS_INSTRUCTION}\n\n${NVK_PRODUCT_FACTS}`,
       0.7,
       500,
       gatewayHistory,
@@ -824,8 +878,9 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
       // panel was closed. The console is now z-1095 — above a focused
       // panel (1090) so chat stays clickable, still below the dock
       // (1100) so the dock buttons keep priority.
-      className={`fixed z-[1095] font-mono pointer-events-none transition-shadow ${isMobile ? 'left-2 right-2' : isDeskMode ? 'left-1/2 -translate-x-1/2 w-[480px] max-w-[94vw]' : 'w-[92vw] sm:w-[480px] max-w-[94vw]'}`}
-      style={isMobile ? { bottom: 'calc(8px + env(safe-area-inset-bottom, 0px))' } : isDeskMode ? { bottom: '124px' } : {
+      ref={rootRef}
+      className={`fixed z-[1095] font-mono pointer-events-none transition-shadow ${isMobile ? 'left-2 right-2' : isDeskMode && !isUndocked ? 'left-1/2 -translate-x-1/2 w-[480px] max-w-[94vw]' : 'w-[92vw] sm:w-[480px] max-w-[94vw]'}`}
+      style={isMobile ? { bottom: 'calc(8px + env(safe-area-inset-bottom, 0px))' } : isDeskMode && !isUndocked ? { bottom: '124px' } : {
         left: `${position.x}px`,
         top: `${position.y}px`
       }}
@@ -865,7 +920,7 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
-          className={`flex items-center justify-between select-none pb-1 border-b border-cyan-500/20 ${isMobile || isDeskMode ? 'cursor-default' : 'cursor-move active:cursor-grabbing'}`}
+          className={`flex items-center justify-between select-none pb-1 border-b border-cyan-500/20 ${isMobile || (isDeskMode && !isUndocked) ? 'cursor-default' : 'cursor-move active:cursor-grabbing'}`}
         >
           <div className="flex items-center gap-2">
             {!isMobile && <GripHorizontal className="w-3.5 h-3.5 text-cyan-400/70 hover:text-cyan-300" />}
@@ -883,8 +938,10 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
             </div>
             
             {/* Round-3: no Reset Position while docked in Desk mode —
-                the floating position is meaningless there. */}
-            {!isDeskMode && (
+                the floating position is meaningless there. Dec 8, 2026
+                (live failure #5): it returns once the console is
+                undocked by dragging — Reset is the way back to the dock. */}
+            {(!isDeskMode || isUndocked) && (
             <button 
               onClick={handleResetPosition}
               className="w-8 h-8 rounded bg-slate-900 border border-slate-700 hover:border-cyan-500/40 text-slate-400 hover:text-cyan-300 flex items-center justify-center text-[10px] transition-colors"

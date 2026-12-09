@@ -6,6 +6,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { reportOrbFps, ORB_QUALITY_CONFIGS, type OrbQuality } from '../services/orbPerformance';
 import { CSS3DRenderer, CSS3DObject } from 'three/addons/renderers/CSS3DRenderer.js';
 import { gsap } from 'gsap';
 import { CyberSynth, playHaptic } from '../lib/soundEffects';
@@ -341,6 +343,18 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
+  // Dec 8, 2026 (live failure #1): the orb guard's quality steps had
+  // no effect in immersive mode — nothing held the bloom pass or the
+  // renderer, so the guard was a Split-only fiction on NvK's phone.
+  // These refs let the guard listener apply quality here too.
+  const bloomPassRef = useRef<UnrealBloomPass | null>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const composerRef = useRef<EffectComposer | null>(null);
+  // Immersive FPS window (30 frames, like the Split PerformanceScaler)
+  // feeding reportOrbFps — immersive never reported FPS before, so
+  // System Monitor showed a stale reading on mobile.
+  const fpsFramesRef = useRef(0);
+  const fpsWindowStartRef = useRef(performance.now());
   const focusedNodeIdRef = useRef<string | null>(null);
   // N3: mirror of the openNodeIds prop for the animate loop, whose effect
   // closure predates prop changes.
@@ -386,6 +400,35 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
   useEffect(() => {
     isLiveActiveRef.current = isLiveActive;
   }, [isLiveActive]);
+
+  // Dec 8, 2026 (live failure #1): apply the orb guard's quality in
+  // immersive mode. reportOrbFps (from the animate loop above)
+  // dispatches 'nvk-orb-perf' on every window; when the guard steps
+  // down, bloom strength and DPR follow the config. The glow survives
+  // at minimal (bloom 0, DPR 0.75) because the core shader carries it,
+  // not the bloom pass — the guard must never delete the look again.
+  useEffect(() => {
+    const onPerf = (e: Event) => {
+      const quality = (e as CustomEvent<{ quality?: OrbQuality }>).detail?.quality;
+      if (!quality) return;
+      const cfg = ORB_QUALITY_CONFIGS[quality];
+      if (bloomPassRef.current) bloomPassRef.current.strength = cfg.bloomStrength;
+      const renderer = rendererRef.current;
+      const mount = mountRef.current;
+      if (renderer && mount) {
+        const dpr = Math.min(window.devicePixelRatio || 1, cfg.dpr);
+        renderer.setPixelRatio(dpr);
+        renderer.setSize(mount.clientWidth, mount.clientHeight);
+        const composer = composerRef.current;
+        if (composer) {
+          composer.setPixelRatio(dpr);
+          composer.setSize(mount.clientWidth, mount.clientHeight);
+        }
+      }
+    };
+    window.addEventListener('nvk-orb-perf', onPerf);
+    return () => window.removeEventListener('nvk-orb-perf', onPerf);
+  }, []);
 
   const hoveredCoreRef = useRef<THREE.Object3D | null>(null);
   const autoRecenterRef = useRef(autoRecenter);
@@ -1015,6 +1058,15 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
     let renderer: THREE.WebGLRenderer;
     try {
         renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+        rendererRef.current = renderer;
+        // Dec 8, 2026 (live failure #1 — blown-out white disc): the
+        // core shader writes HDR-ish values (lighting capped at 1.6)
+        // and the composer had NO OutputPass, so those values went
+        // straight to the canvas unclipped — flat white. ACES tone
+        // mapping + OutputPass (below) bring the bright green back
+        // into range instead of clipping it.
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.0;
     } catch (e) {
         console.error("CodexOrbSystem: WebGL Context Creation Failed", e);
         setRendererError(true);
@@ -1073,9 +1125,18 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
         bloomPass.threshold = 0.5;
         bloomPass.strength = 0.7;
         bloomPass.radius = 0.35;
+        bloomPassRef.current = bloomPass;
         composer = new EffectComposer(renderer);
         composer.addPass(renderScene);
         composer.addPass(bloomPass);
+        // Dec 8, 2026 (live failure #1 — blown-out white disc): the
+        // composer ended at the bloom pass, so linear HDR values went
+        // to the canvas with no sRGB conversion and no tone mapping.
+        // OutputPass applies the renderer's ACES tone mapping + sRGB
+        // output transform as the final pass — the core reads green,
+        // not clipped white.
+        composer.addPass(new OutputPass());
+        composerRef.current = composer;
     } catch (e) {
         console.warn("CodexOrbSystem: EffectComposer initialization warning, falling back to direct render", e);
         composer = null;
@@ -1624,6 +1685,25 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
         animationFrameIdRef.current = requestAnimationFrame(animate);
         (window as any).frameCount = ((window as any).frameCount || 0) + 1;
         const rawDelta = clock.getDelta();
+
+        // Dec 8, 2026 (live failure #1): immersive FPS was never
+        // reported, so the orb guard had no signal on mobile and
+        // System Monitor showed a stale split reading. 30-frame
+        // windows, same cadence as the Split PerformanceScaler.
+        // A stalled window (>3s — tab backgrounded, first paint)
+        // is skipped, not reported as 0 FPS: a stall is not a frame
+        // rate, and the wild 9/60/6/8/0/7 swings the live test saw
+        // were partly stall windows feeding the guard raw.
+        fpsFramesRef.current += 1;
+        if (fpsFramesRef.current >= 30) {
+            const nowMs = performance.now();
+            const elapsed = nowMs - fpsWindowStartRef.current;
+            if (elapsed > 0 && elapsed <= 3000) {
+                reportOrbFps(Math.min(120, Math.max(0, Math.round((30 * 1000) / elapsed))));
+            }
+            fpsFramesRef.current = 0;
+            fpsWindowStartRef.current = nowMs;
+        }
 
         // If tab was backgrounded or frame rate spiked (> 0.2s pause), clamp delta to prevent layout jumps and preserve animation loop
         const delta = Math.min(rawDelta, 0.1);
@@ -3595,10 +3675,17 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
           when its WebP is deployed, the procedural SVG face when it
           404s (Phase 2). It sits in the middle of the glowing green
           core — face + body read as one living AI.
-          Pointer-events-none so stage taps still reach the canvas. */}
-      <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20 pointer-events-none">
-        <NvkAvatarFace mode={avatarModeForOrbState(nvkOrbState)} />
-      </div>
+          Pointer-events-none so stage taps still reach the canvas.
+          Dec 8, 2026 (live failure #5): the face is z-20, ABOVE the
+          open node panels (portaled into the z-10 orb layer) — in
+          narrow layout it sat over System Monitor content. While any
+          panel is open the face hides; it returns when the last panel
+          closes. The face is the orb's identity, not a cover. */}
+      {openNodeIds.length === 0 && (
+        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20 pointer-events-none">
+          <NvkAvatarFace mode={avatarModeForOrbState(nvkOrbState)} />
+        </div>
+      )}
 
       {/* Silent-black fallback (phone fix, 2026-11-27): when the watchdog
           finds the canvas black, NVK is still visibly present as a

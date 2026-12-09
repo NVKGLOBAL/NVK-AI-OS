@@ -136,8 +136,11 @@ check(
 const workspace = readFileSync('components/panels/DocumentWorkspace.tsx', 'utf8');
 check('workspace accepts a document id prop', workspace.includes('initialDocumentId?: string'));
 check(
+  // Dec 8, 2026 (round-6 live failure #6): the id now comes from the
+  // handed-in id first, then the persisted last-opened pointer
+  // (a reload reopens the document that was open), then title.
   'workspace loads by id before falling back to title',
-  workspace.includes('initialDocumentId') && workspace.includes('documentStore.getDocument(initialDocumentId)'),
+  workspace.includes('initialDocumentId ?? readLastDocumentId()') && workspace.includes('documentStore.getDocument(idToLoad)'),
 );
 const app = readFileSync('App.tsx', 'utf8');
 check(

@@ -141,10 +141,18 @@ function wordsOf(utterance: string): string[] {
  */
 function looksLikeBuildRequest(utterance: string): boolean {
   const p = utterance.toLowerCase().trim();
+  // Dec 8, 2026 (live failure #3 — Aether Drift): kept in sync with
+  // IntentEngine rule 8. The old pattern used \bgame\b (never matches
+  // the plural "games") and had no visualization/simulation noun, so
+  // "make games people would play" and "Build an Orbiting Particles
+  // 3D visualization" were treated as panel commands / questions
+  // instead of build requests.
   return (
     p.includes('chess game') ||
     p.includes('write code') ||
-    /\b(build|make|create|code|program|develop)\b.{0,40}\b(app|application|game|website|web app|tool|tracker|timer|calculator|dashboard|chess|todo)\b/.test(p)
+    /\b(build|make|create|code|program|develop)\b.{0,40}\b(apps?|applications?|games?|websites?|web apps?|tools?|trackers?|timers?|calculators?|dashboards?|chess|todos?|visualizations?|simulations?|animations?|particles?)\b/.test(p) ||
+    /\b(make|build|create|develop|design)\b.{0,30}\bgames?\b/.test(p) ||
+    /\bgames?\b.{0,30}\b(people would play|playable|fun to play)\b/.test(p)
   );
 }
 
@@ -262,6 +270,26 @@ export function dispatchPanelCommand(utterance: string): PanelCommandResult {
     }
     const target = resolveTarget(panelPhrase);
     if (!target.id) {
+      // Dec 8, 2026 (live failure #4): "Open the Orbiting Particles
+      // visualization in App Preview" died with "I couldn't find a
+      // panel called..." — the user named an APP, not a panel, and no
+      // such app exists. Say that plainly, name what DOES exist, and
+      // open App Preview anyway so the user sees the real list instead
+      // of a dead end. A panel error for an app request is a lie about
+      // what was looked for.
+      const looksLikeApp = /\bapp preview\b/i.test(panelPhrase) || resolveBuiltApp(panelPhrase).ambiguous !== undefined;
+      if (looksLikeApp || /\b(visualization|game|app|particles|chess)\b/i.test(panelPhrase)) {
+        const apps = artifactRegistry.getAllArtifacts().filter((a) => a.type === 'app');
+        const names = apps.map((a) => `"${a.title}"`).join(', ') || 'none yet';
+        executePanelControl('open', 'AppPreviewPanel');
+        return {
+          handled: true,
+          ok: false,
+          action: 'open',
+          panelId: 'AppPreviewPanel',
+          reason: `No built app matches "${panelPhrase}". App Preview is open — built apps: ${names}. Ask NVK to build it first.`,
+        };
+      }
       return { handled: true, ok: false, action: 'open', reason: target.reason };
     }
     const result = executePanelControl('open', target.id);

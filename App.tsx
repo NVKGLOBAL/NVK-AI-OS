@@ -2240,16 +2240,16 @@ const mockShatterpointData = {
                   </Suspense>
                 </ThreeErrorBoundary>
 
-                {/* NVK avatar face, compact (Dec 8, 2026): the same face
-                    as the immersive orb, sized to the split-stage core
-                    (~90px). Procedural CSS motion for idle/working;
-                    the still image when its WebP is deployed, the
-                    procedural SVG face when it 404s (Phase 2).
-                    Pointer-events none so orb taps still reach the
-                    canvas. */}
+                {/* NVK avatar face (Dec 8, 2026, live failure #1): the
+                    old 'compact' face (76px) covered ~88% of the
+                    ~86px split-stage core and hid the streams — the
+                    live core read as "a small black NVK face disc".
+                    'mini' (44px) marks the centre and leaves the core
+                    visible around it. Pointer-events none so orb taps
+                    still reach the canvas. */}
                 <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20 pointer-events-none">
                   <NvkAvatarFace
-                    size="compact"
+                    size="mini"
                     mode={agentState === 'idle' ? 'idle' : agentState === 'error' ? 'still' : 'working'}
                   />
                 </div>
@@ -2695,6 +2695,12 @@ const mockShatterpointData = {
           activeWorkflow={activeNVKWorkflow}
           activitySteps={nvkActivitySteps}
           workspaceMode={effectiveWorkspaceMode}
+          // Dec 8, 2026 (live failure #5): while a panel is in front
+          // (focused floating panel or any pinned / split-bed panel)
+          // the console never auto-expands over it, and an open panel
+          // collapses an expanded console — the panel's controls stay
+          // reachable.
+          isPanelInFront={focusedPanelId !== null || activeCluster.pinnedPanelIds.length > 0}
         />
 
         {/* Clean Dock at the bottom */}

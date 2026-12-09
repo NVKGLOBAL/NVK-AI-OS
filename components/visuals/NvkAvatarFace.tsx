@@ -161,8 +161,8 @@ export function avatarModeForOrbState(state: NVKOrbState): AvatarMode {
 
 interface NvkAvatarFaceProps {
   mode: AvatarMode;
-  /** 'stage' = centred on the immersive orb; 'compact' = the small split-stage orb. */
-  size?: 'stage' | 'compact';
+  /** 'stage' = centred on the immersive orb; 'compact' = the small split-stage orb; 'mini' = split-stage face that leaves the core visible. */
+  size?: 'stage' | 'compact' | 'mini';
   /** Library face id (1–20). Omitted = the user's saved pick, else #1 Armor NVK. */
   avatarId?: number;
 }
@@ -190,10 +190,17 @@ export function NvkAvatarFace({ mode, size = 'stage', avatarId }: NvkAvatarFaceP
     setStillFailed(false);
   }, [entry.id]);
 
+  // Dec 8, 2026 (live failure #1): the split-stage face was 76px over
+  // an ~86px core — it covered ~88% of the diameter and hid the
+  // streams the shader draws. 'mini' (44px, about half the core) is
+  // the split-stage face now: the face marks the centre, the core
+  // stays visible around it.
   const sizeCls =
-    size === 'compact'
-      ? 'w-[76px] h-[76px]'
-      : 'w-[min(38vmin,220px)] h-[min(38vmin,220px)]';
+    size === 'mini'
+      ? 'w-[44px] h-[44px]'
+      : size === 'compact'
+        ? 'w-[76px] h-[76px]'
+        : 'w-[min(38vmin,220px)] h-[min(38vmin,220px)]';
 
   // v2 procedural motion (CSS keyframes on the still — see header):
   // idle breathes slowly, working bobs fast with a spinning ring,

@@ -134,7 +134,17 @@ check('shader has a fresnel rim term', src.includes('pow(1.0 - facing, 2.0)'));
 check('particle radius scales with core size', src.includes('agentCoreParticleRadius(size, Math.random())'));
 check('two lattice shells are present and counter-rotating', src.includes('shell2Ref') && src.includes('rotation.y -= 0.003'));
 check('stream rings orbit the core', src.includes('torusGeometry') && src.includes('ring1Ref'));
-check('atmosphere is bright enough to read as glow', src.includes('opacity={0.45}'));
+// Dec 8, 2026 (round-6 live failure #1): the old check pinned
+// opacity={0.45} — a UNIFORM additive sphere that washed the core's
+// stream bands into a flat pale disc. The atmosphere is now a
+// fresnel-rim shader: transparent over the disc centre (the streams
+// stay legible) and bright at the silhouette (uIntensity 0.85), so
+// the halo survives without the wash.
+check('atmosphere is a rim-only shader, bright at the silhouette (no uniform wash)',
+  src.includes('AGENT_CORE_ATMOSPHERE_FRAGMENT_SHADER') &&
+  src.includes('<primitive object={atmosphereMaterial} attach="material" />') &&
+  src.includes('uIntensity: { value: 0.85 }') &&
+  !src.includes('opacity={0.45}'));
 check('core mesh scale is pulse-only (no size^2 double scale)', src.includes('meshRef.current.scale.setScalar(pulse)') && !src.includes('setScalar(size * pulse)'));
 check('atmosphere scale is pulse-only (no size^2 double scale)', src.includes('atmosphereRef.current.scale.setScalar(1.35 * pulse)') && !src.includes('setScalar(size * 1.35 * pulse)'));
 check('composed radii helper is exported and used by the test', src.includes('export function agentCoreRadii'));

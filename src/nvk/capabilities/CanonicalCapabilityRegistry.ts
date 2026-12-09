@@ -1076,13 +1076,18 @@ unifiedCapabilityRegistry.register(
           model: built.model,
         },
       });
-      nvkEventBus.publish({ type: 'artifact.created', artifactId });
-      // Round 5 (Dec 8, 2026): a built app also lands in File System
-      // as a real .html document — the live test built a 3D
-      // visualization that "was not in File System" anywhere. The
-      // save is best-effort: a store failure must never fail the
-      // build that already succeeded.
+      // Dec 8, 2026 (live failure #4 — false COMPLETED): the console
+      // claimed a 3D visualization was "Saved in File System" with an
+      // artifact_created evidence id, but nothing was in File System
+      // or App Preview. A claim must only fire after a VERIFIED save:
+      // read both stores back before saying anything was saved. The
+      // in-memory registry read catches a dropped write; the
+      // DocumentStore read is the real durability check (IndexedDB).
+      // A save that cannot be verified is reported as unverified —
+      // never claimed — and carries no artifact_created evidence.
+      const artifactSaved = artifactRegistry.getArtifact(artifactId)?.content === built.html;
       let savedDocId: string | null = null;
+      let docVerified = false;
       try {
         const saved = await documentStore.createDocument({
           title: `${built.title} (app)`,
@@ -1090,22 +1095,38 @@ unifiedCapabilityRegistry.register(
           content: built.html,
         });
         savedDocId = saved.id;
+        const readBack = await documentStore.getDocument(saved.id);
+        docVerified = readBack?.content === built.html;
+        if (!docVerified) {
+          console.warn('[software.generate] app file save could not be verified by read-back (build still succeeded)');
+        }
       } catch (e) {
         console.warn('[software.generate] app file save to File System failed (build still succeeded):', e);
       }
+      if (artifactSaved) {
+        nvkEventBus.publish({ type: 'artifact.created', artifactId });
+      }
+      const savedClaim =
+        artifactSaved && savedDocId && docVerified
+          ? ` Saved in File System as "${built.title} (app)".`
+          : artifactSaved
+            ? ` The File System copy could not be verified — the app is in App Preview.`
+            : ` The app could not be verified in App Preview — try opening App Preview to check.`;
 
       return {
         artifactId,
-        message: `Built "${built.title}" — ${built.engineLabel}. Open App Preview to use it, download it, or deploy it to GitHub.${savedDocId ? ` Saved in File System as "${built.title} (app)".` : ''}`,
-        evidence: [
-          {
-            type: 'artifact_created',
-            timestamp: Date.now(),
-            reference: artifactId,
-            metadata: { topic, engine: built.engine, templateId: built.templateId },
-          },
-        ],
-        verified: true,
+        message: `Built "${built.title}" — ${built.engineLabel}. Open App Preview to use it, download it, or deploy it to GitHub.${savedClaim}`,
+        evidence: artifactSaved
+          ? [
+              {
+                type: 'artifact_created',
+                timestamp: Date.now(),
+                reference: artifactId,
+                metadata: { topic, engine: built.engine, templateId: built.templateId },
+              },
+            ]
+          : [],
+        verified: artifactSaved,
       };
     },
     verify: async (input, result) => !!result && result.verified === true && !!result.artifactId,

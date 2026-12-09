@@ -110,9 +110,16 @@ const PerformanceScaler: React.FC<{
 
     // Calculate FPS every 30 frames (approx. 0.5s at 60fps)
     if (frames.current >= 30) {
-      const fpsValue = Math.round((frames.current * 1000) / accumulatedTime.current);
-      const fps = Math.min(120, Math.max(0, fpsValue));
-      onFpsUpdate(fps);
+      // Dec 8, 2026 (live failure #1): a stalled window — tab
+      // backgrounded, first paint, shader compile — stretches to
+      // seconds and reports as 0–9 FPS. A stall is not a frame rate:
+      // skip the window instead of feeding a bogus 0 to the guard and
+      // the badge (the wild 9/60/6/8/0/7 swings the live test saw).
+      if (accumulatedTime.current > 0 && accumulatedTime.current <= 3000) {
+        const fpsValue = Math.round((frames.current * 1000) / accumulatedTime.current);
+        const fps = Math.min(120, Math.max(0, fpsValue));
+        onFpsUpdate(fps);
+      }
 
       frames.current = 0;
       accumulatedTime.current = 0;
@@ -314,9 +321,17 @@ export const JarvisDesktop3D: React.FC<JarvisDesktop3DProps> = ({
   // The guard's DPR is authoritative while degraded — the scaler's
   // own DPR steps only run at full quality.
   const [perfQuality, setPerfQuality] = useState<OrbQuality>('full');
+  // Dec 8, 2026 (live failure #1): the badge showed raw 30-frame
+  // windows (9, 60, 6, 8, 0, 7) — a single slow window is noise, not
+  // the frame rate. An exponential moving average (α = 0.5) smooths
+  // the display AND the guard feed; sustained low FPS still steps
+  // down, a one-window dip does not.
+  const fpsEmaRef = useRef<number | null>(null);
   const handleFpsUpdate = (nextFps: number) => {
-    setFps(nextFps);
-    const state = reportOrbFps(nextFps);
+    const smoothed = fpsEmaRef.current === null ? nextFps : Math.round(fpsEmaRef.current * 0.5 + nextFps * 0.5);
+    fpsEmaRef.current = smoothed;
+    setFps(smoothed);
+    const state = reportOrbFps(smoothed);
     if (state.quality !== perfQuality) {
       setPerfQuality(state.quality);
       const cfg = ORB_QUALITY_CONFIGS[state.quality];

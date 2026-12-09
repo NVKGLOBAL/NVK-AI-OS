@@ -314,3 +314,31 @@ export class DocumentStore {
 
 /** Shared store instance used by the capability and the panel. */
 export const documentStore = new DocumentStore();
+
+/**
+ * Last-opened document pointer (Dec 8, 2026, live failure #6): the
+ * documents themselves persist in IndexedDB, but WHICH document the
+ * workspace had open lived only in App.tsx React state — a reload
+ * reopened the workspace with no id and the default title, so it
+ * showed a blank untitled template while the real document sat in
+ * the store. The pointer is a localStorage string (sync, read on
+ * mount); the document it points at still lives in IndexedDB.
+ */
+export const LAST_DOCUMENT_KEY = 'nvk-last-document-id';
+
+export function readLastDocumentId(): string | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    return localStorage.getItem(LAST_DOCUMENT_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function storeLastDocumentId(id: string): void {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(LAST_DOCUMENT_KEY, id);
+  } catch {
+    /* storage unavailable — the workspace just opens blank next time */
+  }
+}

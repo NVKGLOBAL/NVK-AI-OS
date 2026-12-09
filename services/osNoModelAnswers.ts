@@ -182,6 +182,40 @@ export function needsNoModelReply(intent: string, isModelLoaded: boolean): boole
   return intent === 'run_task' || intent === 'conversation';
 }
 
+/**
+ * Dec 8, 2026 (live failure #4 — false COMPLETED): the chat's brain
+ * (askBrain, the raw gateway fallback) was fed the full conversation
+ * history, including prior NVK messages that end in
+ * "\n\nEvidence:\n- [artifact_created] art-app-…" lines from real
+ * builds. The model mimicked that format and hallucinated a save
+ * claim for a 3D visualization that was never built — echoing the
+ * chess artifact's id. Evidence lines are machine bookkeeping for
+ * the runtime, not conversation: strip them (and any "Saved in File
+ * System as …" claim) from the history before the brain sees it, so
+ * the model has nothing to imitate.
+ */
+export function stripEvidenceFromBrainText(text: string): string {
+  if (!text) return text;
+  let out = text;
+  // Whole "Evidence:" block to end of message (or next blank-line
+  // separated section): the block is always the message tail.
+  out = out.replace(/\n\s*Evidence:\s*\n[\s\S]*$/i, '');
+  // Stray evidence markers anywhere in the text.
+  out = out.replace(/\[[a-z_]+\]\s*art-[a-z0-9-]+/gi, '[artifact]');
+  out = out.replace(/\[artifact_created\]/gi, '');
+  // A save claim is a runtime verdict, not chat history.
+  out = out.replace(/\s*Saved in File System as "[^"]*"\.?/gi, '');
+  out = out.replace(/\s*Saved in File System as '[^']*'\.?/gi, '');
+  return out.trim();
+}
+
+/** System-prompt guard for the raw brain fallback: this answer is
+ * chat only — it built, saved, created, and opened NOTHING, and must
+ * never claim it did. Paired with the history strip above; either
+ * alone leaves the mimicry hole open. */
+export const BRAIN_NO_CLAIMS_INSTRUCTION =
+  'You are answering a chat question. In this answer you have NOT built, saved, created, opened, or deployed anything — never claim a file, app, document, or artifact was saved or created, and never cite evidence ids. If the user asks you to build or save something, say what would need to happen, but do not claim it is done.';
+
 /** The honest no-model reply (same wording as the Logic Core status line). */
 export const NO_MODEL_REPLY =
   'No model loaded — hydrate the matrix to begin. I can\'t answer general questions until a model is loaded; load one in the Logic Core and ask again. (Web search and math still work without a model.)';

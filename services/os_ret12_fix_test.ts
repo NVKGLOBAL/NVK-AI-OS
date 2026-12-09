@@ -152,7 +152,13 @@ async function main(): Promise<void> {
   check('the reply is either real results or an honest unavailable message — never a fabrication',
     (() => {
       if (search.results > 0) return /real source/i.test(search.reply) && search.reply.includes('http');
-      return /can't search|no parseable results/i.test(search.reply);
+      // Dec 8, 2026: the search capability's honest no-results reply
+      // is "returned no results. Tried: … No results are shown rather
+      // than invented ones." — that IS an honest unavailable message,
+      // but the old regex only accepted "can't search" / "no parseable
+      // results", so a live Wikipedia 429 failed the suite even though
+      // nothing was fabricated. The regex now accepts the real wording.
+      return /can't search|no parseable results|returned no results/i.test(search.reply);
     })(), JSON.stringify(search.reply));
   check('an unavailable search never invents a price',
     search.results === 0 ? !/\$\d+/.test(search.reply) : true, JSON.stringify(search.reply));
