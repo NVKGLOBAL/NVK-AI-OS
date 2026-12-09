@@ -228,19 +228,27 @@ const FileSystemPanel: React.FC = () => {
         ? "{\n  \"created_at\": \"" + new Date().toISOString() + "\",\n  \"role\": \"custom_subsystem_config\"\n}"
         : "/* NVK OS Custom File: " + finalName + " */\nCreated on: " + new Date().toLocaleString() + "\n\nAdd your system notes or ritual logs here...\n";
 
-      const res = await fetch('/api/fs/write', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ filename: finalName, content: initialTemplate })
+      // Round 8 (Dec 8, 2026, live failure #6 — NEW FILE): the old
+      // code POSTed to /api/fs/write, which does not exist on the
+      // static GitHub Pages deploy — the fetch returned index.html
+      // and res.json() threw "Unexpected token '<', "<html>...". New
+      // files live in DocumentStore (IndexedDB), the same store this
+      // panel already lists and reads from. The file appears under
+      // the store's real name for it (<slug>.md); the notification
+      // says that name so the user can find it.
+      const created = await documentStore.createDocument({
+        title: finalName,
+        type: 'document',
+        content: initialTemplate,
       });
-      const data = await res.json();
-      if (data.success) {
-        showNotification(`File '${finalName}' created successfully!`, 'success');
-        setNewFileName('');
-        fetchFiles();
-      } else {
-        throw new Error(data.error);
+      const readBack = await documentStore.getDocument(created.id);
+      if (!readBack || readBack.content !== initialTemplate) {
+        throw new Error('the file was not saved to the store');
       }
+      const storedName = documentDownload(created).filename;
+      showNotification(`File '${storedName}' created successfully!`, 'success');
+      setNewFileName('');
+      fetchFiles();
     } catch (err: any) {
       showNotification(`Failed to create file: ${err.message}`, 'error');
     }
@@ -250,20 +258,46 @@ const FileSystemPanel: React.FC = () => {
     if (!selectedFile) return;
     setIsSaving(true);
     try {
-      const res = await fetch('/api/fs/write', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ filename: selectedFile.name, content: editedContent })
-      });
-      const data = await res.json();
-      if (data.success) {
+      // Round 8 (Dec 8, 2026, live failure #6): same missing-endpoint
+      // defect as create — /api/fs/write does not exist on the static
+      // deploy, so saving returned index.html and res.json() threw.
+      // A stored document saves to the store. The viewer shows
+      // documentToMarkdown, which prepends a "# title" header, so
+      // that header is stripped back off before storing — otherwise
+      // every save would duplicate the header into the content.
+      const docId = docNameToIdRef.current[selectedFile.name];
+      if (docId) {
+        const stored = await documentStore.getDocument(docId);
+        let content = editedContent;
+        if (stored) {
+          const header = `# ${stored.title}`;
+          if (content.startsWith(header)) {
+            content = content.slice(header.length).replace(/^\n+/, '');
+          }
+        }
+        await documentStore.updateDocument(docId, { content });
+        const readBack = await documentStore.getDocument(docId);
+        if (!readBack || readBack.content !== content) {
+          throw new Error('the save could not be verified');
+        }
         setFileContent(editedContent);
         setIsEditing(false);
         showNotification(`Changes to '${selectedFile.name}' saved successfully!`, 'success');
         fetchFiles();
-      } else {
-        throw new Error(data.error);
+        return;
       }
+      // A built-in seed file has no store record: save the edit as a
+      // stored copy instead of calling the missing /api/fs/write.
+      const created = await documentStore.createDocument({
+        title: selectedFile.name,
+        type: 'document',
+        content: editedContent,
+      });
+      const storedName = documentDownload(created).filename;
+      setFileContent(editedContent);
+      setIsEditing(false);
+      showNotification(`Saved as a stored copy '${storedName}' (the original is a built-in file).`, 'success');
+      fetchFiles();
     } catch (err: any) {
       showNotification(`Save failed: ${err.message}`, 'error');
     } finally {
@@ -400,7 +434,31 @@ const FileSystemPanel: React.FC = () => {
     }
   };
 
-  const handleDownload = (filename: string) => {
+  const handleDownload = async (filename: string) => {
+    // Round 8 (Dec 8, 2026, live failure #6): a stored document
+    // downloads from the store — /api/fs/download does not exist on
+    // the static deploy, so the old path downloaded index.html as
+    // the file. Built-in seed files keep the /api path (dev server).
+    const docId = docNameToIdRef.current[filename];
+    if (docId) {
+      try {
+        const stored = await documentStore.getDocument(docId);
+        if (!stored) throw new Error('document no longer in store');
+        const payload = documentDownload(stored);
+        const blob = new Blob([payload.content], { type: payload.mimeType });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = payload.filename;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+      } catch (e) {
+        showNotification(`Download failed: ${(e as Error)?.message || e}`, 'error');
+      }
+      return;
+    }
     const link = document.createElement('a');
     link.href = `/api/fs/download/${filename}`;
     link.download = filename;
@@ -700,7 +758,15 @@ const FileSystemPanel: React.FC = () => {
                 </button>
               </div>
             ) : viewMode === 'grid' ? (
-              <div className="grid grid-cols-2 xs:grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-3 sm:gap-4 select-none">
+              // Round 8 (Dec 8, 2026, live failure #5 — 3D Desk mode):
+              // the old grid ran to 8 columns at lg width with fixed
+              // padding + a 30px icon, so inside a narrow desk panel
+              // each cell was ~45px wide and long .md names collided
+              // across neighbours. Fewer columns (5 max), min-w-0 on
+              // every flex/grid ancestor so a long name can actually
+              // truncate inside its own cell, and the label wraps to
+              // two lines instead of overflowing.
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4 select-none">
                 {files.map((file, i) => (
                   <div 
                     key={i} 
@@ -708,7 +774,7 @@ const FileSystemPanel: React.FC = () => {
                     draggable={true}
                     onDragStart={(e) => handleDragStart(e, file)}
                     onDragEnd={handleDragEnd}
-                    className="flex flex-col items-center justify-between p-3.5 rounded-lg border border-white/5 bg-slate-900/10 hover:bg-slate-900/80 hover:border-cyan-500/25 cursor-pointer group transition-colors relative cursor-grab active:cursor-grabbing"
+                    className="flex flex-col items-center justify-between p-3 rounded-lg border border-white/5 bg-slate-900/10 hover:bg-slate-900/80 hover:border-cyan-500/25 cursor-pointer group transition-colors relative cursor-grab active:cursor-grabbing min-w-0 overflow-hidden"
                   >
                     <button 
                       onClick={(e) => handleDeleteFile(file.name, e)}
@@ -718,9 +784,9 @@ const FileSystemPanel: React.FC = () => {
                       <i className="ri-delete-bin-6-line"></i>
                     </button>
 
-                    <div className="flex flex-col items-center justify-center">
-                      <i className={`${getIcon(file.type, file.name)} text-3xl mb-2.5 group-hover:scale-110 transition-transform`}></i>
-                      <span className="text-[11px] font-medium text-slate-300 text-center truncate w-full group-hover:text-white" title={file.name}>
+                    <div className="flex flex-col items-center justify-center min-w-0 w-full">
+                      <i className={`${getIcon(file.type, file.name)} text-2xl mb-2 group-hover:scale-110 transition-transform`}></i>
+                      <span className="text-[11px] font-medium text-slate-300 text-center break-all leading-tight line-clamp-2 min-h-[1.9em] w-full group-hover:text-white" title={file.name}>
                         {file.name}
                       </span>
                     </div>

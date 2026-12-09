@@ -73,8 +73,18 @@ check('"Create a pitch deck" is not a bare search question either',
   isSearchQuestion('Create a pitch deck') === false);
 
 console.log('Controls — bare search still works, panel commands still work:');
-check('"Research NVK Global" is still a search question',
-  isSearchQuestion('Research NVK Global') === true);
+check(
+  // R8-4 (2026-12-08, round-8 regression): the old control pinned
+  // "Research NVK Global" as a bare search question — that pin IS the
+  // regression. A bare "Research X" was answered inline in ~1s from
+  // raw unfiltered hits with ZERO .md documents (round-7 live
+  // failure). Bare research now runs the relevance-filtered
+  // research.report pipeline and writes a document; the bare-search
+  // control is the gold-price prompt below.
+  '"Research NVK Global" is NOT a bare search question anymore (bare research runs the report pipeline)',
+  isSearchQuestion('Research NVK Global') === false);
+check('"Research NVK Global" routes to research_report',
+  intentEngine.classify('Research NVK Global').intent === 'research_report');
 check('"search the web for the current price of gold" is still a search question',
   isSearchQuestion('search the web for the current price of gold') === true);
 check('"turn the Flower of Life green" is still a panel command',

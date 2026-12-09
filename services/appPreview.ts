@@ -111,7 +111,18 @@ export function assessRendered(doc: any): RenderAssessment {
 }
 
 export const MOUNT_REPORTER_SCRIPT = `<script>
-${assessRendered.toString()}
+// R8-1 (2026-12-08, round-8 root cause): the check MUST be bound to
+// the name the load handler calls. It used to be a bare serialized
+// function declaration, whose name the minifier rewrites
+// (assessRendered -> yx) while the call site inside this template
+// literal stays 'assessRendered(document)'. In dev/tsx tests the
+// names matched and the reporter posted; in the minified production
+// bundle the call threw ReferenceError, the try/catch swallowed it,
+// and the panel waited 5s and reported "No start signal" for EVERY
+// app (chess, Aether Drift, 3D viz — round 7). Binding the serialized
+// function to a const named assessRendered makes the call resolve
+// no matter what the minifier names the function itself.
+const assessRendered = ${assessRendered.toString()};
 window.addEventListener('error', function (ev) { try { parent.postMessage({ type: '${APP_ERROR_MESSAGE}', message: String(ev.message || (ev.error && ev.error.message) || 'unknown error') }, '*'); } catch (e) {} });
 window.addEventListener('unhandledrejection', function (ev) { try { parent.postMessage({ type: '${APP_ERROR_MESSAGE}', message: 'unhandled rejection: ' + String((ev.reason && ev.reason.message) || ev.reason || 'unknown') }, '*'); } catch (e) {} });
 window.addEventListener('load', function () { try { var a = assessRendered(document); parent.postMessage({ type: '${APP_MOUNTED_MESSAGE}', hasChess: !!window.NVKChess, hasGame: !!window.NVKGame, rendered: a.rendered, renderDetail: a.detail }, '*'); } catch (e) {} });

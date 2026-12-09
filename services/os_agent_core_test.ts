@@ -45,9 +45,12 @@ function agentCoreRgb(lon: number, lat: number, t: number, activity: number, fac
   const rim = Math.pow(1 - facing, 2);
   const stream1 = Math.sin(lon * 5.0 + lat * 6.0 - t * 1.4);
   const stream2 = Math.sin(lat * 9.0 + lon * 2.0 + t * 2.1);
-  const flow = smoothstep(0.55, 1.0, stream1) * 0.75 + smoothstep(0.6, 1.0, stream2) * 0.55;
+  // Round 8: stream thresholds 0.55/0.60 -> 0.40/0.45 and deep band
+  // 0.30 -> 0.55 — the round-7 values made the live core read as "a
+  // dark disc". Port must match AGENT_CORE_FRAGMENT_SHADER exactly.
+  const flow = smoothstep(0.40, 0.95, stream1) * 0.75 + smoothstep(0.45, 0.95, stream2) * 0.55;
   const pulse = 0.88 + 0.12 * Math.sin(t * 2.0);
-  const deep: [number, number, number] = [0.02, 0.38, 0.14];
+  const deep: [number, number, number] = [0.03, 0.55, 0.22];
   const bright: [number, number, number] = [0.04, 1.0, 0.42];
   const f = clamp(flow, 0, 1);
   const col: [number, number, number] = [
@@ -81,6 +84,14 @@ console.log(`  centre rgb at t=0: [${centre.map((v) => v.toFixed(3)).join(', ')}
 console.log(`  green range across face/time: ${minGreen.toFixed(3)}–${maxGreen.toFixed(3)} (worst G/B ratio ${worstRatio.toFixed(2)})`);
 
 check('centre is green-dominant (G > 1.5B and G > 3R)', centre[1] > centre[2] * 1.5 && centre[1] > centre[0] * 3, `rgb [${centre.map((v) => v.toFixed(2)).join(', ')}]`);
+check(
+  // Round 8 (Dec 8, 2026, live failure #1): the round-7 deep band
+  // (0.30) made the live core read as "a dark disc". The centre must
+  // be LUMINOUS green at idle (G >= 0.45), not a dark disc and not a
+  // pale wash — the rim-only atmosphere keeps it from washing pale.
+  'centre is luminous green at idle (G >= 0.45 — not the round-7 dark disc)',
+  centre[1] >= 0.45, `centre G ${centre[1].toFixed(3)}`,
+);
 check('every sampled fragment is green-dominant (no cyan wash anywhere)', allGreenDominant, `worst G/B ${worstRatio.toFixed(2)}`);
 check('streams are visible (green brightness varies >= 0.25 across the face)', maxGreen - minGreen >= 0.25, `range ${(maxGreen - minGreen).toFixed(3)}`);
 check('rim is brighter than the centre (fresnel glow, not a flat disc)', rim[1] > centre[1] * 1.3, `rim G ${rim[1].toFixed(2)} vs centre G ${centre[1].toFixed(2)}`);

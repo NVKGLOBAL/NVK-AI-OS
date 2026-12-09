@@ -109,8 +109,18 @@ check(
   intentEngine.classify('research electric bikes and write me a report').intent === 'research_report',
 );
 check(
-  'bare research stays web_research',
-  intentEngine.classify('research electric bikes').intent === 'web_research',
+  // R8-4 (2026-12-08, round-8 regression): the old pin said bare
+  // research stays web_research — that pin IS the regression. A bare
+  // "Research the Texas solar market" was answered inline in ~1s from
+  // raw unfiltered Wikipedia hits (off-topic sources, ZERO .md). The
+  // relevance filter and the document seam live only in the
+  // research.report pipeline, so bare research routes there.
+  'bare research routes to research_report (was web_research — round-7 live regression)',
+  intentEngine.classify('research electric bikes').intent === 'research_report',
+);
+check(
+  'bare "Research the Texas solar market" (round-7 live prompt) routes to research_report',
+  intentEngine.classify('Research the Texas solar market').intent === 'research_report',
 );
 const plan = planner.createPlan('test-plan', intentEngine.classify('research electric bikes and write me a report'), 'research electric bikes and write me a report');
 check(

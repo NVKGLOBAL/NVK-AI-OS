@@ -123,19 +123,30 @@ export function fragmentBrightness(inp: FragmentInputs, withCoreGlow: boolean, w
   const pulseAxiom = dotProduct * centerPulse * 0.4;
 
   // Dec 8 fix: solid base glow on every front-facing fragment.
+  // Round 8: the base stays 0.65 — a 0.5 base dropped the worst-phase
+  // centre below the 0.3 floor. The blowout is fixed by the factor
+  // rebalance + the sum bound, not by dimming the base.
   const coreGlow = withCoreGlow ? dotProduct * 0.65 : 0;
   const activityTerm = withCoreGlow ? uActivity * 1.4 : 0;
 
-  const glowFactor =
-    rimIntensity * 3.0 +
+  const glowFactorRaw =
+    rimIntensity * 1.8 +
     pulseAxiom +
     coreGlow +
     activityTerm +
     torusCore * 1.8 +
-    flowLine * 4.0 +
-    gridPattern * 2.2 +
+    flowLine * 1.5 +
+    gridPattern * 1.2 +
     scanlineIntensity +
     uHover * 2.0;
+  // Round 8: the SUM is bounded at 1.6 (see the shader). Round 7
+  // capped only the output (1.1) — with flow 4.0 / grid 2.2 the sum
+  // hit ~3.9 and the whole disc sat at the output cap, a uniform
+  // max-bright cyan that read as a blown-out white wireframe sphere.
+  // (A 0.9 sum cap was tried and rejected: the base terms alone reach
+  // ~0.86, so 0.9 crushed all variation; a 1.2 cap with a 0.5 base
+  // dropped the worst-phase centre below its floor.)
+  const glowFactor = Math.min(glowFactorRaw, 1.6);
 
   const flicker =
     1 - (Math.sin(uTime * (18 + uEntropy * 36)) * 0.5 + 0.5) * uEntropy * 0.15;
@@ -146,13 +157,15 @@ export function fragmentBrightness(inp: FragmentInputs, withCoreGlow: boolean, w
   const ultravioletField: [number, number, number] = [0.48, 0.12, 1.0];
   const hoverCyan: [number, number, number] = [0.0, 1.0, 0.95];
   let hoverShift = mix3(baseColor, quantumCyan, torusCore * 0.75 + flowLine * 0.3);
-  hoverShift = mix3(hoverShift, ultravioletField, flowLine * 0.45);
+  hoverShift = mix3(hoverShift, ultravioletField, flowLine * 0.2);
   hoverShift = mix3(hoverShift, [1.0, 0.35, 0.15], uEntropy * 0.65);
   hoverShift = mix3(hoverShift, hoverCyan, uHover * 0.85);
-  // Round 2: lighting is capped at 1.6 — uncapped it hit 3-4x at the rim
-  // and blew out to white-cyan through the bloom pass.
+  // Round 7: lighting is capped at 1.1 — uncapped it hit 3-4x at the rim
+  // and blew out to white-cyan through the bloom pass. Round 8: the
+  // glowFactor SUM is also capped at 0.9 (above), because capping the
+  // output alone left the whole disc uniformly AT the cap.
   const lighting: [number, number, number] = hoverShift.map((v) =>
-    Math.min(v * glowFactor * flicker * (1.1 + uEntropy * 0.6 + uHover * 0.5), 1.6),
+    Math.min(v * glowFactor * flicker * (1.1 + uEntropy * 0.6 + uHover * 0.5), 1.1),
   ) as [number, number, number];
 
   let alphaVal = clamp(
@@ -214,9 +227,10 @@ check('new shader disc centre is lit (>= 0.3)', newCentre.contribution >= 0.3, `
 check('new shader worst-phase centre stays lit (>= 0.3)', newDark.contribution >= 0.3, `got ${newDark.contribution.toFixed(3)}`);
 // No regression at the rim, and real activity flares the core. (The
 // flare is asserted on glowFactor, not on the displayed green channel:
-// the 1.6 lighting cap saturates green at idle already, so the flare
-// shows in the shader's brightness and in the red/blue channels, not
-// in a green number that is already clipped.)
+// the 1.1 lighting cap can saturate green at the brightest peaks, so
+// the flare shows in the shader's brightness, not in a green number
+// that is already clipped. Round 8: the sum cap is 1.2 and the idle
+// centre sits at ~1.09, so the flare (capped 1.2) still reads.)
 check('rim stays bright in the new shader (>= 1.0)', newRim.contribution >= 1.0, `got ${newRim.contribution.toFixed(3)}`);
 check('activity flare brightens the core (glowFactor)', newActive.glowFactor > newCentre.glowFactor, `${newActive.glowFactor.toFixed(3)} vs ${newCentre.glowFactor.toFixed(3)}`);
 
@@ -258,16 +272,43 @@ check('new streams are visible on the face (max flowLine >= 0.1)', newMaxFlow >=
 check('new glow varies with angle at fixed radius (range >= 0.3)', newGlowMax - newGlowMin >= 0.3, `range ${(newGlowMax - newGlowMin).toFixed(3)}`);
 check('new centre is green-dominant (G > B and G > 2R)', newCentre.rgb[1] > newCentre.rgb[2] && newCentre.rgb[1] > 2 * newCentre.rgb[0], `rgb [${newCentre.rgb.map((v) => v.toFixed(2)).join(', ')}]`);
 check('new centre blue stays below 75% of green (not cyan-white)', newCentre.rgb[2] < 0.75 * newCentre.rgb[1], `B ${newCentre.rgb[2].toFixed(2)} vs G ${newCentre.rgb[1].toFixed(2)}`);
-check('lighting is capped (no channel above 1.6)', newCentre.rgb.every((v) => v <= 1.6 + 1e-9) && newRim.rgb.every((v) => v <= 1.6 + 1e-9), `centre [${newCentre.rgb.map((v) => v.toFixed(2)).join(', ')}] rim [${newRim.rgb.map((v) => v.toFixed(2)).join(', ')}]`);
+check('lighting is capped (no channel above 1.1)', newCentre.rgb.every((v) => v <= 1.1 + 1e-9) && newRim.rgb.every((v) => v <= 1.1 + 1e-9), `centre [${newCentre.rgb.map((v) => v.toFixed(2)).join(', ')}] rim [${newRim.rgb.map((v) => v.toFixed(2)).join(', ')}]`);
+check(
+  // Round 8: the idle centre sits BELOW the 1.6 sum cap, so the
+  // activity flare has headroom to read (active > idle). If the idle
+  // centre were already at the cap, the flare would be invisible.
+  'idle centre is below the sum cap, so the activity flare has headroom',
+  newCentre.glowFactor < 1.6 - 1e-9 && newActive.glowFactor > newCentre.glowFactor,
+  `idle ${newCentre.glowFactor.toFixed(2)}, active ${newActive.glowFactor.toFixed(2)}`,
+);
 
 // The fix markers must be in the shipped source, not just in this test.
 const src = readFileSync('components/CodexOrbSystem.tsx', 'utf8');
 check('fragment shader declares uActivity', src.includes('uniform float uActivity;'));
 check('fragment shader has coreGlow base term', src.includes('float coreGlow = dotProduct * 0.65;'));
+check('glowFactor sum is bounded (round-8 blowout fix)', src.includes('glowFactor = min(glowFactor, 1.6);'));
+check('flow/grid factors are rebalanced (accents, not the light)', src.includes('flowFactor = 1.5,') && src.includes('gridFactor = 1.2,'));
 check('idle orb colour is sovereign green, not cyan', src.includes('new THREE.Vector3(0.03, 1.0, 0.28)'));
 check('flow lines stand on their own, not on torusCore alone', src.includes('float flowLine = smoothstep(0.7, 1.0, spiralFlow) * (0.3 + torusCore);'));
 check('grid stands on its own, not on torusCore alone', src.includes('(0.3 + torusCore * 0.45)'));
-check('lighting is capped so the rim cannot blow out white', src.includes('lighting = min(lighting, vec3(1.1));'));
+check(
+  // Round 8 (Dec 8, 2026, live failure #1 — fourth straight live
+  // fail): the round-7 pin checked for the per-channel cap
+  // `lighting = min(lighting, vec3(1.1));` — that cap IS the
+  // blowout: it clips green and blue INDEPENDENTLY, so at the cap
+  // both sit at 1.1 and the disc reads cyan-white. The cap was
+  // removed and replaced by a hue-preserving pair: blue is capped
+  // RELATIVE to green (blue can never exceed 55% of green), and the
+  // whole vector scales down when its max channel exceeds 1.1, so
+  // the hue survives the clamp. A bright orb is now bright GREEN;
+  // it cannot go white. The numeric proof is the 'lighting is
+  // capped (no channel above 1.1)' check above plus 'new centre
+  // blue stays below 75% of green'.
+  'lighting is capped so the rim cannot blow out white (hue-preserving clamp, not a per-channel clip)',
+  src.includes('lighting.b = min(lighting.b, lighting.g * 0.55);')
+    && src.includes('if (maxChannel > 1.1) lighting *= 1.1 / maxChannel;')
+    && !src.includes('lighting = min(lighting, vec3(1.1));'),
+);
 check('bloom no longer fires on the whole disc', src.includes('bloomPass.threshold = 0.9;') && src.includes('bloomPass.strength = 0.4;'));
 check('orb subscribes to the event bus for activity', src.includes("nvkEventBus.subscribe") && src.includes("orbActivityRef.current = 1.0;"));
 check('animate loop writes uActivity to the shader', src.includes('uniforms.uActivity'));

@@ -97,6 +97,22 @@ export class IntentEngine {
     else if (
       p.includes('chess game') ||
       p.includes('write code') ||
+      // Round 8 (Dec 8, 2026, live failure #2b — Aether Drift):
+      // the game is known by NAME, not by the word "game" — "Build
+      // Aether Drift" fell through to chat, and the brain replied
+      // with a JSON description of the request instead of building
+      // anything (the live "GENERATION_COMPLETED … JSON
+      // app_generation_request" symptom). A build verb plus a
+      // capitalized multi-word name routes here too — the name is
+      // the thing being built. Single-word names stay out (a "make
+      // John happy" is not an app), and the noun list above still
+      // owns the generic cases.
+      p.includes('aether drift') ||
+      // A document word anywhere in the prompt owns it — a "Build
+      // the Texas Solar Pitch Deck" is a document, not an app, and
+      // rule 9 below must keep it.
+      (!p.includes('pitch deck') && !p.includes('presentation') && !p.includes('document') && !p.includes('report') && !p.includes('spreadsheet') &&
+        /\b(build|make|create|develop|design|code)\b\s+(an?\s+|the\s+)?[A-Z][a-z]+(\s+[A-Z][a-z]+)+/.test(prompt.trim())) ||
       /\b(build|make|create|code|program|develop)\b.{0,40}\b(apps?|applications?|games?|websites?|web apps?|tools?|trackers?|timers?|calculators?|dashboards?|chess|todos?|visualizations?|simulations?|animations?|particles?)\b/.test(p) ||
       /\b(make|build|create|develop|design)\b.{0,30}\bgames?\b/.test(p) ||
       /\bgames?\b.{0,30}\b(people would play|playable|fun to play)\b/.test(p)
@@ -104,16 +120,19 @@ export class IntentEngine {
       intent = 'software_generation';
       objective = prompt;
     }
-    // 9. Multi-step research report (Dec 8, 2026 — Failure 3): a
-    // research request that asks for a report/document/brief runs the
-    // 3-step pipeline (gather → analyze → write) and produces a real
-    // supporting document. A bare "research X" stays web_research
-    // (search results only, no document).
-    else if (
-      p.includes('research') &&
-      (p.includes('report') || p.includes('document') || p.includes('brief') ||
-       p.includes('write') || p.includes('summary') || p.includes('dossier') || p.includes('memo'))
-    ) {
+    // 9. Multi-step research report (Dec 8, 2026 — Failure 3, then
+    // round-8 REGRESSION): ANY request with the verb "research" runs
+    // the 3-step pipeline (gather → analyze → write) and produces a
+    // real supporting document. The old rule required a document word
+    // (report/document/brief/...) as well, so a bare "Research the
+    // Texas solar market" fell through to web_research and was
+    // answered inline in ~1s from raw unfiltered Wikipedia hits —
+    // off-topic sources, ZERO .md documents (round-7 live failure).
+    // The relevance filter and the document-creation seam live only
+    // in the research.report pipeline, so bare research MUST route
+    // here. Quick lookups ("find X", "search for X") stay
+    // web_research below.
+    else if (p.includes('research')) {
       intent = 'research_report';
       objective = prompt;
     }
@@ -122,10 +141,13 @@ export class IntentEngine {
     // routed ANY research mentioning "commercial solar" OR "texas" OR
     // "pitch deck" to workflow_execution, which built a hardcoded Texas
     // solar + pitch deck plan — a fabricated plan for a general question.
-    // Research goes to web_research; a pitch deck goes to
-    // document_generation. There is no generic workflow engine, so no
-    // input is routed to workflow_execution.
-    else if (p.includes('research') || p.includes('find') || p.includes('search')) {
+    // "find"/"search" quick lookups go to web_research; any prompt with
+    // the verb "research" was already routed to research_report above
+    // (R8-4: bare research MUST run the relevance-filtered pipeline
+    // and write a document). A pitch deck goes to document_generation.
+    // There is no generic workflow engine, so no input is routed to
+    // workflow_execution.
+    else if (p.includes('find') || p.includes('search')) {
       intent = 'web_research';
       objective = prompt;
     } else if (p.includes('pitch deck') || p.includes('presentation') || p.includes('document')) {

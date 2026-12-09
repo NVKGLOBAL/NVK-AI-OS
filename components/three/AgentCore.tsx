@@ -70,15 +70,23 @@ export const AGENT_CORE_FRAGMENT_SHADER = /* glsl */ `
     float d = uDetail;
     float stream1 = sin(lon * 5.0 * d + lat * 6.0 * d - uTime * 1.4);
     float stream2 = sin(lat * 9.0 * d + lon * 2.0 * d + uTime * 2.1);
-    float flow = smoothstep(0.55, 1.0, stream1) * 0.75
-               + smoothstep(0.60, 1.0, stream2) * 0.55;
+    // Round 8 (Dec 8, 2026, live failure #1 — fourth straight live
+    // fail): the round-7 deep band (0.30 green) overshot the pale-disc
+    // fix — the live core read as "a dark disc". The streams were
+    // thin too (thresholds 0.55/0.60 left most of the face at the deep
+    // band). A glowing orb needs a LUMINOUS base: deep 0.55 green so
+    // the disc is visibly green even where no stream crosses, and
+    // wider stream bands (0.40/0.45) so the bright structure covers
+    // more of the face. The atmosphere stays rim-only, so this cannot
+    // wash pale the way the round-6 uniform atmosphere did.
+    float flow = smoothstep(0.40, 0.95, stream1) * 0.75
+               + smoothstep(0.45, 0.95, stream2) * 0.55;
     float pulse = 0.88 + 0.12 * sin(uTime * 2.0);
     // Green-dominant by construction: blue stays under half of green
-    // everywhere, red is near zero. No cyan wash. Dec 8, 2026 (live
-    // failure #1): the deep band was too bright (0.38 green) — with
-    // any additive light on top it read as pale sage, not a stream.
-    // Darker deep band = the bright streams read against it.
-    vec3 deepGreen = vec3(0.02, 0.30, 0.12);
+    // everywhere, red is near zero. No cyan wash. Round 8: deep band
+    // raised 0.30 -> 0.55 (was 0.38 before round 7) — the disc must
+    // glow green at idle, not read as a dark disc.
+    vec3 deepGreen = vec3(0.03, 0.55, 0.22);
     vec3 brightGreen = vec3(0.04, 1.00, 0.42);
     vec3 col = mix(deepGreen, brightGreen, clamp(flow, 0.0, 1.0));
     col += vec3(0.05, 0.90, 0.40) * rim * 0.85;

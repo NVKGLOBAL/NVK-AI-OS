@@ -85,8 +85,17 @@ check(
   AGENT_CORE_ATMOSPHERE_FRAGMENT_SHADER.slice(0, 200),
 );
 check(
-  'core deep band darkened so streams read against it (was 0.38 green)',
-  AGENT_CORE_FRAGMENT_SHADER.includes('vec3(0.02, 0.30, 0.12)'),
+  // Round 8 (Dec 8, 2026, live failure #1 — split core was a dark
+  // disc): the round-6 pin held the deep band at 0.30 green so
+  // streams would read against it — but live, 0.30 read as a dark
+  // disc with a thin green ring, not a glowing orb. The band is now
+  // 0.55 green: the centre is luminous (G >= 0.45, pinned in
+  // os_agent_core_test.ts) and the streams still read because they
+  // sit ABOVE the band (wider stream thresholds 0.40/0.45). The
+  // behavioural proof is the shader math in os_agent_core_test.ts,
+  // not this literal.
+  'core deep band is luminous green so the split core glows (was 0.30 — read as a dark disc live)',
+  AGENT_CORE_FRAGMENT_SHADER.includes('vec3(0.03, 0.55, 0.22)'),
 );
 check(
   'particle size is visible at Split camera distance (0.16 world units ≈ 2.7px, was 0.035 ≈ 0.6px)',
@@ -322,8 +331,12 @@ check(
   consoleSrc.includes('setIsUndocked(false)'),
 );
 check(
+  // Round 8: the signal now also covers open split-bed panels
+  // (openNodeIds) — a panel open in the split bed is just as much
+  // "in front" as a focused or pinned one, and the console must not
+  // auto-expand over it either.
   'App passes the panel-in-front signal (focused panel or pinned / split-bed panels)',
-  appTsx.includes('isPanelInFront={focusedPanelId !== null || activeCluster.pinnedPanelIds.length > 0}'),
+  appTsx.includes('isPanelInFront={focusedPanelId !== null || activeCluster.pinnedPanelIds.length > 0 || activeCluster.openNodeIds.length > 0}'),
 );
 check(
   'immersive face hides while any panel is open (was z-20 over panel content)',

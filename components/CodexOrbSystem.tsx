@@ -181,6 +181,23 @@ const fragmentShader = `
     
     // Merge glowing elements together
     float glowFactor = (rimIntensity * 1.8 + pulseAxiom + coreGlow + uActivity * 1.4 + torusCore * uTorusFactor + flowLine * uFlowFactor + gridPattern * uGridFactor + scanlineIntensity + uHover * 2.0);
+    // Round 8 (Dec 8, 2026, live failure #1 — fourth straight live
+    // fail): capping the OUTPUT (min(lighting, 1.1), round 7) did NOT
+    // stop the blowout. With flowFactor 4.0 and gridFactor 2.2 the SUM
+    // hit ~3.9 face-on, so the whole disc sat AT the 1.1 cap — a
+    // uniform max-bright cyan that reads as a blown-out white
+    // wireframe sphere through ACES + bloom. The fix is a REBALANCE:
+    // the flow/grid factor defaults drop to 1.5 / 1.2 (accents on a
+    // 0.65 base, not the light itself), and the sum is bounded at 1.6
+    // as a safety net so a uActivity/uHover spike cannot re-saturate
+    // the disc. The base coreGlow stays 0.65: the worst-phase centre
+    // needs it to stay lit (a 0.5 base dropped it below the 0.3
+    // floor). The centre IS bright green (green at the 1.1 output
+    // cap) — that is fine, it is not the blowout: the blowout was
+    // BLUE at the cap too (cyan-white). Here blue stays ~0.42 while
+    // green is 1.1, a vivid green, and the disc varies across its
+    // face instead of sitting uniformly at the cap.
+    glowFactor = min(glowFactor, 1.6);
     
     // Tactile entropy flicker
     float flicker = 1.0 - (sin(uTime * (18.0 + uEntropy * 36.0)) * 0.5 + 0.5) * uEntropy * 0.15;
@@ -202,11 +219,18 @@ const fragmentShader = `
     // lighting hit 3-4x at the rim and blew out to white-cyan through
     // the bloom pass. Capped, the rim stays bright GREEN instead of
     // washing pale, and the centre keeps its green hue.
-    // Round 7 (Dec 8, 2026, live failure #1 — third straight live
-    // fail): 1.6 still clipped to white through the bloom pass. 1.1
-    // keeps every channel inside the range OutputPass + ACES can map
-    // back to saturated green.
-    lighting = min(lighting, vec3(1.1));
+    // Round 8 (Dec 8, 2026, live failure #1 — fourth straight live
+    // fail): the per-channel min(lighting, 1.1) did NOT fix it either.
+    // It clips green and blue INDEPENDENTLY, so at the cap both sit
+    // at 1.1 — the disc reads cyan-white, not green. Two changes:
+    // blue is capped RELATIVE to green first (green-dominant by
+    // construction — blue can never exceed 55% of green), and the
+    // clamp scales the whole vector down when it exceeds 1.1, which
+    // preserves the hue instead of equalizing the channels. A bright
+    // orb is now bright GREEN; it cannot go white.
+    lighting.b = min(lighting.b, lighting.g * 0.55);
+    float maxChannel = max(lighting.r, max(lighting.g, lighting.b));
+    if (maxChannel > 1.1) lighting *= 1.1 / maxChannel;
     
     // Alpha transparency channel: high transparency on centers, high opacity on rim glow and torus tracks
     float alphaVal = clamp(
@@ -327,8 +351,14 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
   onToggleAutoRecenter,
   onRendererError,
   torusFactor = 1.8,
-  flowFactor = 4.0,
-  gridFactor = 2.2,
+  // Round 8 (Dec 8, 2026, live failure #1): flow 4.0 / grid 2.2 made
+  // the flow+grid terms (up to 2.5) dominate the whole glow budget —
+  // the disc blew out white. They are accents on a 0.65 coreGlow, so
+  // they are rebalanced to 1.5 / 1.2; the glowFactor sum is also
+  // bounded at 1.6 in the shader. Nobody passes these as props (no
+  // caller sets them), so changing the defaults is safe.
+  flowFactor = 1.5,
+  gridFactor = 1.2,
   scanlineFactor = 0.12,
   isLiveActive = false,
   nvkOrbState = 'IDLE',
@@ -1103,7 +1133,14 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
         setBlackFallback(true);
     };
 
-    const targetPixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    // Round 8 (Dec 8, 2026, live failure #1 — immersive ran 16 FPS
+    // while Split ran 60): the fullscreen UnrealBloom pass scales
+    // with the square of the pixel ratio, and a phone at DPR 2–3
+    // renders 4–9x the pixels of the quality budget. The guard only
+    // steps down under 15 FPS, so 16 FPS stayed "full" forever.
+    // Cap the initial ratio at 1.25 — the bloom still glows, the
+    // pixel bill drops by more than half on retina phones.
+    const targetPixelRatio = Math.min(window.devicePixelRatio || 1, 1.25);
     renderer.setPixelRatio(targetPixelRatio);
     renderer.setSize(width, height);
     currentMount.appendChild(renderer.domElement);

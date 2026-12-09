@@ -103,6 +103,12 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
     }
     return false;
   });
+  // Round 8 (Dec 8, 2026, live failure #4): the console had no close
+  // button and Escape did nothing — the only escape was dragging it
+  // away, and it kept re-covering the panels. Dismissed hides the
+  // console entirely; a small NVK pill (rendered below) brings it
+  // back. Session-only: a fresh load shows the console again.
+  const [dismissed, setDismissed] = useState(false);
   const [position, setPosition] = useState<{ x: number; y: number }>(() => {
     if (typeof window !== 'undefined') {
       try {
@@ -323,6 +329,20 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
     panelInFrontRef.current = isPanelInFront;
     if (!was && isPanelInFront && !isMinimized) setIsMinimized(true);
   }, [isPanelInFront, isMinimized]);
+
+  // Round 8 (Dec 8, 2026, live failure #4): Escape dismisses the
+  // console — expanded → minimize, minimized → close (dismiss).
+  // Before this there was no keyboard way out at all.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (dismissed) return;
+      if (!isMinimized) setIsMinimized(true);
+      else setDismissed(true);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [dismissed, isMinimized]);
 
   // Phone fix (2026-11-27): Focus NVK / Reset Viewport in the 3D HUD
   // collapse the console on phones so the orb they reveal is actually
@@ -880,6 +900,22 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
 
   const badge = getOrbStateBadge();
 
+  // Round 8 (Dec 8, 2026, live failure #4): dismissed console — a
+  // small NVK pill at the bottom-right reopens it. The pill sits
+  // above the dock (88px) so it never covers a panel tab.
+  if (dismissed) {
+    return (
+      <button
+        onClick={() => setDismissed(false)}
+        className="fixed z-[1095] right-3 bottom-[88px] w-11 h-11 rounded-full bg-slate-950/90 border border-cyan-500/40 text-cyan-300 font-mono text-xs font-bold shadow-[0_0_20px_rgba(0,229,255,0.25)] flex items-center justify-center"
+        title="Open NVK console"
+        aria-label="Open NVK console"
+      >
+        ◈
+      </button>
+    );
+  }
+
   return (
     <div
       // S5 (2026-11-22): on mobile the CommandLayer is a bottom sheet —
@@ -918,11 +954,18 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
           and the "−" Collapse button ended up underneath it. 72dvh keeps
           the header below the Apps button on phone viewports (top edge
           ≥ 28dvh) while the sheet still scrolls internally. */}
+      {/* Round 8 (Dec 8, 2026): a manually expanded console in
+          Desk/Split mode grew to 72dvh from bottom 124px and covered
+          the tab bed's tabs. Desk mode caps at 45dvh so the tab bar
+          stays visible and clickable; phones keep 72dvh (the sheet is
+          the whole surface there). NOTE: this comment must stay OUTSIDE
+          the motion.div attribute list — a JSX comment block between
+          attributes is a parse error. */}
       <motion.div 
         initial={{ opacity: 0, y: -20, scale: 0.96 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ duration: 0.3, ease: 'easeOut' }}
-        className={`pointer-events-auto ${isMobile && !isMinimized ? 'bg-slate-950' : 'bg-slate-950/92'} backdrop-blur-2xl border border-cyan-500/40 rounded-2xl p-3.5 shadow-[0_0_50px_rgba(0,229,255,0.25)] flex flex-col gap-2.5 relative ${(isMobile || isDeskMode) && !isMinimized ? 'max-h-[72dvh] overflow-y-auto' : 'overflow-hidden'}`}
+        className={`pointer-events-auto ${isMobile && !isMinimized ? 'bg-slate-950' : 'bg-slate-950/92'} backdrop-blur-2xl border border-cyan-500/40 rounded-2xl p-3.5 shadow-[0_0_50px_rgba(0,229,255,0.25)] flex flex-col gap-2.5 relative overflow-x-hidden ${(isMobile || isDeskMode) && !isMinimized ? `${isDeskMode ? 'max-h-[45dvh]' : 'max-h-[72dvh]'} overflow-y-auto` : 'overflow-hidden'}`}
       >
         {/* Subtle Cyber Glow Line */}
         <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-cyan-400 to-transparent opacity-80" />
@@ -986,8 +1029,21 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
               onClick={() => setIsMinimized(v => !v)}
               className="w-8 h-8 rounded bg-slate-900 border border-slate-700 hover:border-cyan-500/40 text-slate-400 hover:text-cyan-300 flex items-center justify-center text-xs transition-colors font-bold"
               title={isMinimized ? "Expand Console" : "Collapse Console"}
+              aria-label={isMinimized ? "Expand console" : "Collapse console"}
             >
               {isMinimized ? '+' : '−'}
+            </button>
+
+            {/* Round 8 (Dec 8, 2026, live failure #4): the console had
+                NO close button — the only way out was dragging it
+                away. X dismisses it; the NVK pill (below) reopens it. */}
+            <button
+              onClick={() => setDismissed(true)}
+              className="w-8 h-8 rounded bg-slate-900 border border-slate-700 hover:border-rose-500/40 text-slate-400 hover:text-rose-300 flex items-center justify-center transition-colors"
+              title="Close console — tap the NVK pill to bring it back"
+              aria-label="Close console"
+            >
+              <X className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
@@ -1296,8 +1352,14 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
             type="submit"
             disabled={!inputValue.trim()}
             className="shrink-0 px-3.5 min-h-[44px] bg-gradient-to-r from-cyan-500 to-indigo-600 hover:from-cyan-400 hover:to-indigo-500 disabled:opacity-40 disabled:pointer-events-none text-slate-950 font-bold rounded-lg text-xs uppercase tracking-wider flex items-center gap-1.5 transition-[color,background-color,border-color,text-decoration-color,fill,stroke,transform,translate,scale,rotate,opacity] shadow-[0_0_12px_rgba(0,229,255,0.3)] active:scale-95"
+            aria-label="Send"
           >
-            <span>Send</span>
+            {/* Round 8 (Dec 8, 2026, live failure #6 — narrow layout):
+                at phone width the "Send" text + icon squeezed the input
+                to ~50px ("Ask NVI") and the button itself was cut off.
+                Below 420px the button is icon-only, freeing ~45px for
+                the input; the aria-label keeps it named. */}
+            <span className="hidden min-[420px]:inline">Send</span>
             <Send className="w-3 h-3" />
           </button>
         </form>

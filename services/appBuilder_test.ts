@@ -11,8 +11,10 @@
  *      it can make it") — a chess prompt must GENERATE, never serve
  *      canned code, and cloud-on requests never serve any template;
  *  (2) games split first through the gateway (chess + arcade) with
- *      game-aware prompts and game validation, falling through to the
- *      normal path when a split fails validation;
+ *      game-aware prompts and game validation. Round 8: a failed
+ *      game split ends the pipeline attempt — it does NOT fall through
+ *      to the single attempt (a single call cannot fit a full game),
+ *      and buildApp retries the split;
  *  (3) novel prompts go through the CODEXA gateway with strict
  *      validation, one repair retry, and honest failure — never a
  *      placeholder, never a fake success;
@@ -40,7 +42,11 @@ import {
   buildGamePart1Prompt,
   buildGamePart2Prompt,
   trySplitGenerate,
+  repairAppHtml,
+  escapeLiteralScriptCloses,
   GATEWAY_MAX_TOKENS,
+  SPLIT_GATEWAY_MAX_TOKENS,
+  BUILD_GATEWAY_TIMEOUT_MS,
   SPLIT_MARKER,
 } from './appBuilder';
 import { buildDeployPlan, deployApp, repoNameFor } from './appDeploy';
@@ -284,19 +290,42 @@ check('property writes do not false-positive on const names', validateAppHtml(`<
   check('arcade game split output validates as a game app', validateGameApp(app.html).ok && validateAppHtml(app.html).ok);
 }
 {
-  // A split that fails game validation falls through to the normal
-  // single attempt instead of returning a bad game as a success —
-  // and the single attempt must itself pass game validation (round 5:
-  // a valid-HTML toy is not a chess game).
-  const CHESS_ASSEMBLED = CHESS_PART1.replace(SPLIT_MARKER, '') + CHESS_PART2;
+  // Round 8 (Dec 8, 2026, live failure #2 — chess took 3 attempts,
+  // ~18 min): a game whose split fails validation NO LONGER falls
+  // through to the single attempt + split-on-truncation + repair
+  // retry — a single call cannot fit a full game, so those calls only
+  // burn time. The pipeline attempt ends at the split and buildApp
+  // retries the split. Count the prompts: every call must be a split
+  // part ("Write PART 1" / "Continue PART 2"), never a single-attempt
+  // call ("Build a complete single-file HTML web app").
   const BAD_CHESS_PART2 = `// no rules here\nvar x = 1;\n</script></body></html>`;
-  const fetchBadSplit = mockFetch([
+  const queue = [
     mockResponse(200, { text: CHESS_PART1, tier: 'workers-ai' }),
     mockResponse(200, { text: BAD_CHESS_PART2, tier: 'workers-ai' }),
-    mockResponse(200, { text: CHESS_ASSEMBLED, tier: 'workers-ai' }),
-  ]);
-  const app = await buildApp('3D holographic chess game where I can play the AI in a game of chess', { fetchImpl: fetchBadSplit as never });
-  check('invalid chess split falls through to a valid single attempt', app.engine === 'codexa-gateway' && validateChessApp(app.html).ok, app.html.slice(0, 60));
+    mockResponse(200, { text: CHESS_PART1, tier: 'workers-ai' }),
+    mockResponse(200, { text: BAD_CHESS_PART2, tier: 'workers-ai' }),
+  ];
+  const prompts: string[] = [];
+  let qi = 0;
+  const countingFetch = async (_url: string, init?: { body?: string }) => {
+    try {
+      prompts.push(JSON.parse(String(init?.body || '{}')).messages?.[0]?.content || '');
+    } catch {
+      prompts.push('');
+    }
+    const r = queue[Math.min(qi, queue.length - 1)];
+    qi++;
+    return r;
+  };
+  let msg = '';
+  try {
+    await buildApp('3D holographic chess game where I can play the AI in a game of chess', { fetchImpl: countingFetch as never, maxAttempts: 3 });
+  } catch (e) {
+    msg = String((e as Error)?.message || e);
+  }
+  check('failed game split ends the attempt without a single-attempt call', prompts.every((p) => !p.startsWith('Build a complete single-file HTML web app')), `${prompts.length} calls, ${prompts.filter((p) => p.startsWith('Build a complete')).length} single-attempt`);
+  check('failed game split retries the split (bounded calls, all split parts)', prompts.length > 0 && prompts.every((p) => p.includes('PART 1') || p.includes('PART 2')), `${prompts.length} calls`);
+  check('failed game split fails honestly with the chess contract named', msg.includes('APP_GENERATION_FAILED') && msg.includes('NVKChess'), msg.slice(0, 200));
 }
 {
   // Round 5: a game that fails game validation on the single-attempt
@@ -319,14 +348,24 @@ check('property writes do not false-positive on const names', validateAppHtml(`<
   check('toy game fails honestly with the missing game pieces named', msg.includes('APP_GENERATION_FAILED') && msg.includes('NVKGame'), msg);
 }
 {
-  // ...but a single-attempt game that DOES pass game validation returns.
-  const fetchRealGame = mockFetch([
-    mockResponse(200, { text: GOOD_APP, tier: 'workers-ai' }),
-    mockResponse(200, { text: GOOD_APP, tier: 'workers-ai' }),
-    mockResponse(200, { text: GAME_PART1.replace(SPLIT_MARKER, '') + GAME_PART2, tier: 'workers-ai' }),
+  // Round 8: the single-attempt path is GONE for games (a single call
+  // cannot fit a full game), so a game succeeds only through the
+  // split — including on a retry. A split that fails on attempt 1
+  // (bad part 2) and succeeds on attempt 2 (good part 1 + good part
+  // 2) returns the game. (The old test here asserted a valid game
+  // could return via the single attempt; that path no longer exists
+  // for games by design.)
+  const BAD_GAME_PART2 = `// no loop here\nvar x = 1;\n</script></body></html>`;
+  const fetchRetryGame = mockFetch([
+    mockResponse(200, { text: GAME_PART1, tier: 'workers-ai' }),
+    mockResponse(200, { text: BAD_GAME_PART2, tier: 'workers-ai' }),
+    mockResponse(200, { text: GAME_PART1, tier: 'workers-ai' }),
+    mockResponse(200, { text: BAD_GAME_PART2, tier: 'workers-ai' }),
+    mockResponse(200, { text: GAME_PART1, tier: 'workers-ai' }),
+    mockResponse(200, { text: GAME_PART2, tier: 'workers-ai' }),
   ]);
-  const app = await buildApp('Tailored to test to see if an ai can make games people would play', { fetchImpl: fetchRealGame as never });
-  check('single-attempt game that passes game validation returns', app.engine === 'codexa-gateway' && validateGameApp(app.html).ok);
+  const app = await buildApp('Tailored to test to see if an ai can make games people would play', { fetchImpl: fetchRetryGame as never });
+  check('game split that fails on attempt 1 succeeds on retry via the split', app.engine === 'codexa-gateway' && validateGameApp(app.html).ok);
 }
 {
   // Round 5: a part 1 that ignores the stop marker (writes a complete
@@ -518,6 +557,72 @@ function load(html: string) {
   P.reset();
   check('pomodoro: reset restores the mode length', P.state().secondsLeft === 300 && P.state().running === false);
   P.pause();
+}
+
+// ------------------------------------------------------- round 8 (live round-7 test, 3/9)
+// FAIL 2b — "Build Aether Drift" fell through to chat (no "game"
+// noun), and the brain answered with a JSON description of the
+// request. A build verb + a capitalized multi-word name routes to
+// the builder now, and Aether Drift splits first as a game.
+console.log('ROUND 8 — AETHER DRIFT ROUTING + SPLIT TOKENS + SCRIPT-CLOSE REPAIR');
+check('isGameRequest spots Aether Drift by name', isGameRequest('Build Aether Drift') && isGameRequest('Make Aether Drift'));
+check('Build Aether Drift routes to software_generation',
+  intentEngine.classify('Build Aether Drift').intent === 'software_generation');
+check('Make Aether Drift routes to software_generation',
+  intentEngine.classify('Make Aether Drift').intent === 'software_generation');
+check('a capitalized pitch deck still routes to document_generation (the name rule must not steal documents)',
+  intentEngine.classify('Build the Texas Solar Pitch Deck').intent === 'document_generation');
+{
+  // FAIL 3 — chess timed out at 90s on all 3 attempts: the worker
+  // burns ~45s on its Workers-AI tier before Kilo answers, so a
+  // 4096-token generation after that burn does not fit in 90s. Split
+  // parts are capped at ~100 lines, so split calls request 2048
+  // tokens and the build timeout is 150s.
+  check('split token budget is 2048 (half the single-call budget)', SPLIT_GATEWAY_MAX_TOKENS === 2048 && GATEWAY_MAX_TOKENS === 4096);
+  check('build timeout is 150s (covers the 45s tier burn + a full split generation)', BUILD_GATEWAY_TIMEOUT_MS === 150_000);
+  const tokens: number[] = [];
+  let qi = 0;
+  const queue = [
+    mockResponse(200, { text: CHESS_PART1, tier: 'workers-ai', model: 'fast' }),
+    mockResponse(200, { text: CHESS_PART2, tier: 'workers-ai', model: 'fast' }),
+  ];
+  const capturingFetch = (async (_url: string, init?: { body?: string }) => {
+    try {
+      tokens.push((JSON.parse(String(init?.body || '{}')) as { max_tokens?: number }).max_tokens ?? -1);
+    } catch {
+      tokens.push(-1);
+    }
+    const r = queue[Math.min(qi, queue.length - 1)];
+    qi++;
+    return r;
+  }) as never;
+  const app = await buildApp('3D holographic chess game where I can play the AI in a game of chess', { fetchImpl: capturingFetch });
+  check('chess split calls request 2048 tokens (not 4096)', tokens.length === 2 && tokens.every((t) => t === 2048), `tokens=${tokens.join(',')}`);
+  check('chess still generates with the split budget', app.engine === 'codexa-gateway' && validateChessApp(app.html).ok);
+}
+{
+  // FAIL 2c — chess failed validation with "unbalanced <script> tags
+  // (2 open, 3 close)": a literal '</script>' inside the JavaScript
+  // closes the script early in a real browser. The repair escapes
+  // quote-wrapped occurrences; the repaired file validates.
+  const LITERAL_CLOSE_APP =
+    `<!DOCTYPE html><html><head><title>C</title></head><body><div id="turn">White</div>` +
+    `<script>var s = '</script>'; var x = 1;</script>` +
+    `<script type="importmap">{"imports":{"three":"./three-sandbox/three.module.min.js"}}</script></body></html>`;
+  check('literal </script> in a string fails validation as unbalanced',
+    !validateAppHtml(LITERAL_CLOSE_APP).ok &&
+    validateAppHtml(LITERAL_CLOSE_APP).errors.some((e) => e.includes('unbalanced <script> tags')),
+    validateAppHtml(LITERAL_CLOSE_APP).errors.join('; '));
+  const repaired = repairAppHtml(LITERAL_CLOSE_APP);
+  check('escape repair fixes the unbalanced tags and the file validates',
+    repaired.repaired.includes('literal-script-close') && validateAppHtml(repaired.html).ok,
+    `${repaired.repaired.join(',')} / ${validateAppHtml(repaired.html).errors.join('; ')}`);
+  check('the escaped literal survives as JavaScript (<\\/script>)',
+    repaired.html.includes("'<\\/script>'"));
+  check('a real closing tag is never escaped',
+    escapeLiteralScriptCloses(GOOD_APP) === GOOD_APP);
+  check('chess part-1 prompt forbids a literal </script> in the code',
+    buildChessPart1Prompt('3D holographic chess game').includes('Never write a literal'));
 }
 
 if (failures > 0) {

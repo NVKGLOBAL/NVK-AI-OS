@@ -291,8 +291,21 @@ check(
   orbSystem.includes('bloomPass.threshold = 0.9;') && orbSystem.includes('bloomPass.strength = 0.4;'),
 );
 check(
-  'immersive shader lighting cap tightened to 1.1 (was 1.6, still clipped white through bloom)',
-  orbSystem.includes('lighting = min(lighting, vec3(1.1));'),
+  // Round 8 (Dec 8, 2026, live failure #1 — fourth straight live
+  // fail): the round-7 pin checked for the per-channel cap
+  // `lighting = min(lighting, vec3(1.1));` — that cap IS the
+  // blowout: it clips green and blue INDEPENDENTLY, so at the cap
+  // both sit at 1.1 and the disc reads cyan-white through ACES +
+  // bloom. The cap was removed and replaced by a hue-preserving
+  // pair: blue capped RELATIVE to green (never above 55% of green),
+  // and the whole vector scales down when its max channel exceeds
+  // 1.1, so the hue survives the clamp. A bright orb is now bright
+  // GREEN; it cannot go white. (Same pin updated in
+  // os_orb_core_glow_test.ts.)
+  'immersive shader lighting is hue-preserving capped at 1.1 (blue relative to green, vector scale — not a per-channel clip)',
+  orbSystem.includes('lighting.b = min(lighting.b, lighting.g * 0.55);')
+    && orbSystem.includes('if (maxChannel > 1.1) lighting *= 1.1 / maxChannel;')
+    && !orbSystem.includes('lighting = min(lighting, vec3(1.1));'),
 );
 check(
   'immersive rim multiplier lowered to 1.8 and ultraviolet stream mix to 0.2 (was 3.0 / 0.45)',

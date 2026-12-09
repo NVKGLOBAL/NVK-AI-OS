@@ -55,6 +55,7 @@ import { evaluateMathExpression } from '../../../lib/mathEvaluator';
 import { searchWeb } from '../../../lib/webSearch';
 import { generateImage, resolveDisplayUrl } from '../../../lib/imageGeneration';
 import { buildApp, readCloudEnabled } from '../../../services/appBuilder';
+import { selectAppPreviewArtifact } from '../../../services/appPreviewSelection';
 import { runResearchReport } from '../../../services/researchReport';
 import { documentStore } from '../../../services/DocumentStore';
 import { runReasoningAnalysis, isReasoningLLMConnected } from '../../../lib/reasoning/reasoningService';
@@ -1113,6 +1114,13 @@ unifiedCapabilityRegistry.register(
         console.warn('[software.generate] app file save to File System failed (build still succeeded):', e);
       }
       if (artifactSaved) {
+        // Round 8 (Dec 8, 2026, live failure #2b — Aether Drift):
+        // the panel keeps a STORED selection, so after a build it
+        // kept showing the previous app while the new one sat in the
+        // list unselected — the user saw "no app mounted". The build
+        // selects its own artifact, so App Preview opens the app
+        // that was just built.
+        selectAppPreviewArtifact(artifactId);
         nvkEventBus.publish({ type: 'artifact.created', artifactId });
       }
       const savedClaim =

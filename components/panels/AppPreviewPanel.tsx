@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 import { artifactRegistry, Artifact } from '../../src/nvk/artifacts/ArtifactRegistry';
 import { nvkEventBus } from '../../src/nvk/events/NVKEventBus';
 import { readCloudEnabled, setCloudEnabled } from '../../services/appBuilder';
@@ -137,7 +137,15 @@ export function AppPreviewPanel() {
   }, [selected?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Mount-status listener: only accept messages from this iframe.
-  useEffect(() => {
+  // R8-2 (2026-12-08, round-8 hardening): this MUST be a layout
+  // effect, not a passive effect. A passive effect runs after paint;
+  // a small inline-only app (Aether Drift) can parse, fire load, and
+  // post its mount message before the listener exists — the message
+  // is lost and the 5s timer reports "No start signal" even though
+  // the app mounted fine. A layout effect runs synchronously during
+  // the commit that creates the iframe, so the listener is attached
+  // before the srcdoc document can finish loading.
+  useLayoutEffect(() => {
     if (!selected) return;
     setMountStatus('waiting');
     setMountError('');

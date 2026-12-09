@@ -229,9 +229,15 @@ async function main(): Promise<void> {
     'Composer autofocus is gated on non-touch',
     layer.includes('shouldAutofocusInput(isCoarsePointer)'),
   );
+  // Round 8 (Dec 8, 2026): the expanded sheet cap is now a template
+  // expression — phones keep 72dvh, Desk/Split caps at 45dvh so the
+  // expanded console no longer covers the tab bed's tabs — so the
+  // literal 'max-h-[72dvh] overflow-y-auto' substring is gone. Pin
+  // the pieces instead: the 72dvh phone cap, the scrollable sheet,
+  // and the 46dvh message-list cap.
   check(
     'Composer expanded view is a sheet on mobile',
-    layer.includes("max-h-[72dvh] overflow-y-auto") && layer.includes('max-h-[46dvh]'),
+    layer.includes("max-h-[72dvh]'") && layer.includes('overflow-y-auto') && layer.includes('max-h-[46dvh]'),
   );
   check(
     'Composer collapsed bar has an expand chevron',
@@ -354,11 +360,14 @@ async function main(): Promise<void> {
     'Ret12 bare mount-expanding check is gone',
     !layer.includes("if (isMinimized && history.length > 0 && history[history.length - 1].role === 'nvk')"),
   );
-  // (b) The expanded sheet is capped at 72dvh so its header (with the
-  // "−" button) stays below the floating Apps button (top 108–152px).
+  // (b) The expanded sheet is capped at 72dvh on phones so its header
+  // (with the "−" button) stays below the floating Apps button (top
+  // 108–152px). Desk/Split caps at 45dvh so the tab bar stays visible.
+  // Round 8: the cap is a template expression now (see above), so pin
+  // the two cap values instead of the old literal substring.
   check(
     'Composer expanded sheet cap is 72dvh (header below the Apps button)',
-    layer.includes("max-h-[72dvh] overflow-y-auto"),
+    layer.includes("max-h-[72dvh]'") && layer.includes("max-h-[45dvh]'"),
   );
   // (c) The 3D HUD sits above the console sheet on phones (z-1100 >
   // console z-1095) and keeps z-500 on desktop.

@@ -2227,7 +2227,18 @@ const mockShatterpointData = {
         />
 
         {/* Main 3D Spatial Layout Engine */}
-        <div className="flex-1 w-full overflow-hidden relative flex flex-col min-h-0">
+        {/* Round 8 (Dec 8, 2026, live failure #6 — narrow layout): the
+            fixed console bar (NVKCommandLayer, bottom-anchored) floats
+            OVER this area, so the bottom ~136px of every panel was
+            hidden under it — the App Preview iframe's sliders and
+            Start Game button were unclickable, and the live-feed pill
+            above the bar covered panel titles. On phones the content
+            area ends 136px above the viewport bottom (collapsed bar
+            ~84px + live-feed pill ~38px + margin), so panel content is
+            never under the console. The expanded console sheet is a
+            deliberate modal overlay; it still covers content by
+            design and the user collapses it to get back. */}
+        <div className="flex-1 w-full overflow-hidden relative flex flex-col min-h-0 max-md:pb-[136px]">
           {effectiveWorkspaceMode === 'split' ? (
             /* 3D SPLIT VIEWPORT MODE (Optimal for Mobile & Clutter-Free Touch Control) */
             <div className="w-full h-full flex flex-col overflow-hidden bg-slate-950">
@@ -2716,8 +2727,12 @@ const mockShatterpointData = {
           // (focused floating panel or any pinned / split-bed panel)
           // the console never auto-expands over it, and an open panel
           // collapses an expanded console — the panel's controls stay
-          // reachable.
-          isPanelInFront={focusedPanelId !== null || activeCluster.pinnedPanelIds.length > 0}
+          // reachable. Round 8 (live failure #4): the split tab bed
+          // did NOT count — panels open in the bed set no focused id
+          // and pin nothing, so the console auto-expanded over the
+          // APP PREVIEW / FILE SYSTEM tabs on every reply and kept
+          // re-covering them. Any open node in the bed counts now.
+          isPanelInFront={focusedPanelId !== null || activeCluster.pinnedPanelIds.length > 0 || activeCluster.openNodeIds.length > 0}
         />
 
         {/* Clean Dock at the bottom */}

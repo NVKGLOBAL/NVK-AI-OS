@@ -97,10 +97,24 @@ export const PanelManager: React.FC<PanelManagerProps> = ({
   // (below the header + safe area, opposite the 3D HUD at top-left)
   // and the panel opens downward (flex-col-reverse) so it never runs
   // off the top of the viewport. Desktop unchanged.
+  // Round 8 (Dec 8, 2026, live failure #6 — narrow layout): the
+  // top-right dock was WRONG — the 3D stage badge ("3D STAGE" +
+  // "Voice: Off") is top-RIGHT, not top-left, so the capsule sat
+  // directly on top of it, and the dropdown opening downward covered
+  // the System Monitor panel title below the stage. On phones the
+  // capsule now docks bottom-right ABOVE the collapsed console bar
+  // (bottom 140px clears the ~84px bar + the ~38px live-feed pill),
+  // the dropdown opens UPWARD (flex-col) so it never reaches the
+  // stage HUD, and its z-index drops to 1090 — below the console
+  // sheet (1095) — so an expanded console covers the capsule instead
+  // of the capsule covering the console's Send button. Trade-off:
+  // a focused/maximized panel sheet (z-1140) also covers the
+  // capsule; the panel's own close/minimize controls are the way
+  // back, and the node carousel still switches panels.
   return (
     <div
-      className={`fixed z-[1150] flex items-end gap-2 pointer-events-none select-none ${isMobile ? 'right-3 flex-col-reverse' : 'right-4 bottom-24 flex-col'}`}
-      style={isMobile ? { top: 'calc(64px + env(safe-area-inset-top, 0px))' } : undefined}
+      className={`fixed flex items-end gap-2 pointer-events-none select-none ${isMobile ? 'right-3 z-[1090] flex-col' : 'right-4 bottom-24 z-[1150] flex-col'}`}
+      style={isMobile ? { bottom: 'calc(140px + env(safe-area-inset-bottom, 0px))' } : undefined}
     >
       <AnimatePresence>
         {isOpen && (
@@ -112,7 +126,7 @@ export const PanelManager: React.FC<PanelManagerProps> = ({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 15, scale: 0.95 }}
             transition={{ type: 'spring', stiffness: 400, damping: 25 }}
-            className={`pointer-events-auto bg-slate-950 border border-slate-800/80 p-3.5 rounded-2xl shadow-[0_15px_35px_rgba(0,0,0,0.8)] flex flex-col gap-3 min-w-[320px] max-w-[90vw] ${isMobile ? 'max-h-[calc(100dvh-160px)] overflow-y-auto' : ''}`}
+            className={`pointer-events-auto bg-slate-950 border border-slate-800/80 p-3.5 rounded-2xl shadow-[0_15px_35px_rgba(0,0,0,0.8)] flex flex-col gap-3 min-w-[320px] max-w-[90vw] ${isMobile ? 'max-h-[45dvh] overflow-y-auto' : ''}`}
           >
             {/* Header / Global Actions */}
             <div className="flex items-center justify-between border-b border-slate-800/60 pb-2">

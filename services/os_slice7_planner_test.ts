@@ -7,7 +7,11 @@
  *       decks no longer routes to workflow_execution and no longer builds
  *       a fixed "Research commercial solar opportunities in Texas" +
  *       "Create pitch deck artifact for NVK Global" plan. Research goes
- *       to web_research; a pitch deck goes to document_generation.
+ *       to research_report (R8-4, 2026-12-08: bare research runs the
+ *       relevance-filtered report pipeline and writes a document — the
+ *       old web_research routing answered inline from raw unfiltered
+ *       hits with ZERO documents, the round-7 live regression); a
+ *       pitch deck goes to document_generation.
  *   (2) No default web.search: a greeting ("hello") or an unknown input
  *       no longer gets a fabricated web.search plan. The Planner builds
  *       NO nodes for an intent with no tool, and the runtime turns that
@@ -39,12 +43,12 @@ const planFor = (input: string) => {
 // --- 1. No hardcoded Texas-solar plan ---
 {
   const { parsed } = planFor('Research commercial solar in Texas');
-  check('research about Texas solar classifies as web_research (not workflow_execution)', parsed.intent === 'web_research', `got ${parsed.intent}`);
+  check('research about Texas solar classifies as research_report (not workflow_execution)', parsed.intent === 'research_report', `got ${parsed.intent}`);
 }
 {
   const { parsed, graph } = planFor('Research commercial solar in Texas');
-  check('Texas solar research builds a plain web.search plan (1 node, no hardcoded pitch deck)', graph.nodes.length === 1 && graph.nodes[0].capability === 'web.search', `nodes=${graph.nodes.length}`);
-  check('no node has the hardcoded Texas solar objective', !graph.nodes.some((n) => n.objective.includes('Texas')), '');
+  check('Texas solar research builds a research.report plan (1 node, no hardcoded pitch deck)', graph.nodes.length === 1 && graph.nodes[0].capability === 'research.report', `nodes=${graph.nodes.length}`);
+  check('no node has the hardcoded Texas solar objective (the node echoes the user prompt, it is not the fixed "Research commercial solar opportunities in Texas" string)', !graph.nodes.some((n) => n.objective === 'Research commercial solar opportunities in Texas'), '');
   check('no node has the hardcoded pitch deck topic', !graph.nodes.some((n) => JSON.stringify(n.input).includes('Texas Solar Pitch Deck')), '');
 }
 {
@@ -53,7 +57,7 @@ const planFor = (input: string) => {
 }
 {
   const { parsed } = planFor('Research Texas energy policy');
-  check('research about Texas classifies as web_research (not workflow_execution)', parsed.intent === 'web_research', `got ${parsed.intent}`);
+  check('research about Texas classifies as research_report (not workflow_execution)', parsed.intent === 'research_report', `got ${parsed.intent}`);
 }
 
 // --- 2. No default web.search for greetings / unknown input ---

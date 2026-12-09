@@ -116,8 +116,15 @@ async function main(): Promise<void> {
     isSearchQuestion('search the web for the current price of gold') === true);
   check('"what is the current price of gold?" is a search question',
     isSearchQuestion('what is the current price of gold?') === true);
-  check('"Research NVK Global" is a search question',
-    isSearchQuestion('Research NVK Global') === true);
+  // R8-4 (2026-12-08, round-8 regression): the old pin said
+  // "Research NVK Global" is a bare search question — that pin IS the
+  // regression. A bare "Research X" was answered inline in ~1s from
+  // raw unfiltered hits with ZERO .md documents (round-7 live
+  // failure). Bare research now runs the relevance-filtered
+  // research.report pipeline and writes a document; the bare-search
+  // control is the gold-price prompt above.
+  check('"Research NVK Global" is NOT a bare search question anymore (bare research runs the report pipeline)',
+    isSearchQuestion('Research NVK Global') === false);
   check('"what is 7+8?" is not a search question',
     isSearchQuestion('what is 7+8?') === false);
   check('"open the Flower of Life panel" is not a search question',
