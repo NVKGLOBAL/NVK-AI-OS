@@ -21,6 +21,7 @@
 // step lives in downloadDocument() and is DOM-guarded.
 
 import Dexie, { type Table } from 'dexie';
+import { repairStoredAppHtml } from './appRepair';
 
 export interface StoredSlide {
   title: string;
@@ -278,22 +279,22 @@ export class DocumentStore {
 
   async getDocument(id: string): Promise<StoredDocument | undefined> {
     await this.ensureReady();
-    if (this.mode === 'dexie' && this.db) {
-      return this.db.documents.get(id);
-    }
-    return memoryDocuments.get(id);
+    const found =
+      this.mode === 'dexie' && this.db ? await this.db.documents.get(id) : memoryDocuments.get(id);
+    return found ? maybeRepairStoredApp(found) : undefined;
   }
 
   async getDocumentByTitle(title: string): Promise<StoredDocument | undefined> {
     await this.ensureReady();
     if (this.mode === 'dexie' && this.db) {
       const found = await this.db.documents.where('title').equals(title).toArray();
-      return found.sort((a, b) => b.updatedAt - a.updatedAt)[0];
+      const newest = found.sort((a, b) => b.updatedAt - a.updatedAt)[0];
+      return newest ? maybeRepairStoredApp(newest) : undefined;
     }
     const found = Array.from(memoryDocuments.values())
       .filter((d) => d.title === title)
       .sort((a, b) => b.updatedAt - a.updatedAt);
-    return found[0];
+    return found[0] ? maybeRepairStoredApp(found[0]) : undefined;
   }
 
   /**
@@ -360,6 +361,56 @@ export class DocumentStore {
 
 /** Shared store instance used by the capability and the panel. */
 export const documentStore = new DocumentStore();
+
+/**
+ * Round-13 stored-app repair (Dec 9, 2026, live failure — stored
+ * round-11 chess app fails to start with "Identifier 'move' has
+ * already been declared"). A document saved through File System can
+ * hold a full HTML app; when one is read back, run the load-time
+ * repair (services/appRepair.ts) on its content and hand the caller
+ * the repaired copy. The STORED document is never rewritten — the
+ * repair applies to the read copy only, every read, matching the
+ * preview rule that a stored artifact is never modified. Markdown
+ * documents never look like an HTML app, so the gate below skips
+ * them before any repair runs. A repair is reported honestly: the
+ * last notice is readable via getLastStoredAppRepair(), and a
+ * window event (APP_REPAIRED_EVENT) fires for subscribers that
+ * prefer events — e.g. a panel status line saying "repaired
+ * duplicate declaration of 'move'".
+ */
+export const APP_REPAIRED_EVENT = 'nvk-app-repaired';
+
+export interface StoredAppRepairNotice {
+  documentId: string;
+  title: string;
+  repairs: string[];
+}
+
+let lastStoredAppRepair: StoredAppRepairNotice | null = null;
+
+export function getLastStoredAppRepair(): StoredAppRepairNotice | null {
+  return lastStoredAppRepair;
+}
+
+function looksLikeHtmlApp(content: string): boolean {
+  return /<!doctype html>/i.test(content) && /<script[\s>]/i.test(content);
+}
+
+function maybeRepairStoredApp(doc: StoredDocument): StoredDocument {
+  if (!looksLikeHtmlApp(doc.content)) return doc;
+  const { html, report } = repairStoredAppHtml(doc.content);
+  if (!report.repaired) return doc;
+  const notice: StoredAppRepairNotice = { documentId: doc.id, title: doc.title, repairs: report.repairs };
+  lastStoredAppRepair = notice;
+  try {
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent(APP_REPAIRED_EVENT, { detail: notice }));
+    }
+  } catch {
+    /* non-DOM environment — getLastStoredAppRepair() is the channel */
+  }
+  return { ...doc, content: html };
+}
 
 /**
  * Document-update subscription (round 9, Dec 8, 2026, live failure

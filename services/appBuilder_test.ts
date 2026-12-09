@@ -642,9 +642,15 @@ check('a capitalized pitch deck still routes to document_generation (the name ru
   // FAIL 3 — chess timed out at 90s on all 3 attempts: the worker
   // burns ~45s on its Workers-AI tier before Kilo answers, so a
   // 4096-token generation after that burn does not fit in 90s. Split
-  // parts are capped at ~100 lines, so split calls request 2048
+  // parts are capped at ~100 lines, so split calls requested 2048
   // tokens and the build timeout is 150s.
-  check('split token budget is 2048 (half the single-call budget)', SPLIT_GATEWAY_MAX_TOKENS === 2048 && GATEWAY_MAX_TOKENS === 4096);
+  // ROUND 13 (Dec 9, 2026): the 2048 budget is WRONG whenever the
+  // gateway routes to Kilo — Kilo burns most of the completion
+  // budget on hidden reasoning tokens (captured chess part 1: 1,773
+  // of 2,048 on reasoning, ~275 visible left, part 1 cut off
+  // mid-statement). Split calls now request the full 4096-token
+  // ceiling; the 150s timeout already budgets for the longer call.
+  check('split token budget is 4096 (the full ceiling, same as single-shot)', SPLIT_GATEWAY_MAX_TOKENS === 4096 && GATEWAY_MAX_TOKENS === 4096);
   check('build timeout is 150s (covers the 45s tier burn + a full split generation)', BUILD_GATEWAY_TIMEOUT_MS === 150_000);
   const tokens: number[] = [];
   let qi = 0;
@@ -663,7 +669,7 @@ check('a capitalized pitch deck still routes to document_generation (the name ru
     return r;
   }) as never;
   const app = await buildApp('3D holographic chess game where I can play the AI in a game of chess', { fetchImpl: capturingFetch });
-  check('chess split calls request 2048 tokens (not 4096)', tokens.length === 2 && tokens.every((t) => t === 2048), `tokens=${tokens.join(',')}`);
+  check('chess split calls request 4096 tokens (the full ceiling)', tokens.length === 2 && tokens.every((t) => t === 4096), `tokens=${tokens.join(',')}`);
   check('chess still generates with the split budget', app.engine === 'codexa-gateway' && validateChessApp(app.html).ok);
 }
 {

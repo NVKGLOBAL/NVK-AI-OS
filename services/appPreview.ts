@@ -184,6 +184,17 @@ export function assessRendered(doc: any): RenderAssessment {
  * An app that renders exactly once at load and never again reads
  * black here — the chess/game validators now require a loop, so
  * that shape is out of contract for generated 3D apps.
+ *
+ * R13-2 (2026-12-09, round-12 live failure #4 — Orbiting
+ * Particles): the sampler used to stop at the FIRST canvas with a
+ * GL context. A generated app that declares a <canvas> in HTML but
+ * lets its renderer create its own canvas draws to the SECOND
+ * canvas — the first is an undrawn decoy (and the probe itself had
+ * just created a bare context on it, so it always "had" GL). Every
+ * sample read black from the decoy and the app reported "rendered
+ * nothing" while its real canvas painted. All GL canvases are
+ * sampled now; any painted one counts, and false needs ALL of them
+ * black across all three frames.
  */
 export function assessRenderedAsync(doc: any): Promise<RenderAssessment> {
   const sync = assessRendered(doc);
@@ -203,57 +214,67 @@ export function assessRenderedAsync(doc: any): Promise<RenderAssessment> {
       2000,
     );
     const canvases = doc && doc.body && doc.body.querySelectorAll ? doc.body.querySelectorAll('canvas') : [];
-    let gl: any = null;
+    // R13-2: collect EVERY canvas with a GL context — the app may
+    // draw to a canvas it created itself, not the declared one.
+    const gls: { gl: any; index: number }[] = [];
     for (let i = 0; i < canvases.length; i++) {
       try {
         const g = canvases[i].getContext && (canvases[i].getContext('webgl2') || canvases[i].getContext('webgl'));
-        if (g) {
-          gl = g;
-          break;
-        }
+        if (g) gls.push({ gl: g, index: i });
       } catch (e) {
         /* try the next canvas */
       }
     }
-    if (!gl) {
+    if (gls.length === 0) {
       finish({ rendered: null, detail: 'WebGL canvas present — pixels not verifiable from the preview' });
       return;
     }
     let frames = 0;
     function sample() {
       frames++;
-      try {
-        const w = gl.drawingBufferWidth || 0;
-        const h = gl.drawingBufferHeight || 0;
-        if (w === 0 || h === 0) {
-          finish({ rendered: false, detail: 'WebGL canvas present but drew nothing (0x0 drawing buffer)' });
-          return;
-        }
-        const buf = new Uint8Array(w * h * 4);
-        gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, buf);
-        const seen: Record<string, boolean> = {};
-        let distinct = 0;
-        let nonBlack = 0;
-        let total = 0;
-        const step = Math.max(1, Math.floor((w * h) / 4096));
-        for (let p = 0; p < w * h; p += step) {
-          total++;
-          const o = p * 4;
-          const key = buf[o] + ',' + buf[o + 1] + ',' + buf[o + 2];
-          if (!seen[key]) {
-            seen[key] = true;
-            distinct++;
+      let sawPainted = false;
+      let paintedDetail = '';
+      let sampledAny = false;
+      for (let k = 0; k < gls.length; k++) {
+        const entry = gls[k] as { gl: any; index: number };
+        const g = entry.gl;
+        try {
+          const w = g.drawingBufferWidth || 0;
+          const h = g.drawingBufferHeight || 0;
+          if (w === 0 || h === 0) continue;
+          const buf = new Uint8Array(w * h * 4);
+          g.readPixels(0, 0, w, h, g.RGBA, g.UNSIGNED_BYTE, buf);
+          sampledAny = true;
+          const seen: Record<string, boolean> = {};
+          let distinct = 0;
+          let nonBlack = 0;
+          let total = 0;
+          const step = Math.max(1, Math.floor((w * h) / 4096));
+          for (let p = 0; p < w * h; p += step) {
+            total++;
+            const o = p * 4;
+            const key = buf[o] + ',' + buf[o + 1] + ',' + buf[o + 2];
+            if (!seen[key]) {
+              seen[key] = true;
+              distinct++;
+            }
+            if (buf[o] > 12 || buf[o + 1] > 12 || buf[o + 2] > 12) nonBlack++;
           }
-          if (buf[o] > 12 || buf[o + 1] > 12 || buf[o + 2] > 12) nonBlack++;
+          if (nonBlack > 0) {
+            sawPainted = true;
+            paintedDetail =
+              'WebGL canvas painted (' + distinct + '+ colors, ' + nonBlack + '/' + total + ' non-black sampled pixels)';
+            break;
+          }
+        } catch (e) {
+          /* this canvas is unreadable — try the next one */
         }
-        if (nonBlack > 0) {
-          finish({
-            rendered: true,
-            detail: 'WebGL canvas painted (' + distinct + '+ colors, ' + nonBlack + '/' + total + ' non-black sampled pixels)',
-          });
-          return;
-        }
-      } catch (e) {
+      }
+      if (sawPainted) {
+        finish({ rendered: true, detail: paintedDetail });
+        return;
+      }
+      if (!sampledAny) {
         finish({ rendered: null, detail: 'WebGL canvas present — pixels not verifiable from the preview' });
         return;
       }
@@ -331,39 +352,64 @@ function __formatAppError(ev) {
   if (m === 'Script error.' || m.indexOf('Script error.') === 0) m += ' [browser hid the details — a module script threw at load; the smoke check reports the exact error]';
   return m || 'unknown error';
 }
-// R12-2 (2026-12-09, round-11 live failure #4 — Orbiting Particles
-// "No start signal after 5s"): the mount signal fired exactly once,
-// on load, and only counted what had drawn by then. A viz app that
-// initializes after load (async import, delayed renderer, slow
-// three.js fetch on a phone) either had drawn nothing yet —
-// "rendered nothing" for an app that paints a second later — or
-// had not fired load at all inside the panel's 5s window — "No
-// start signal" for a healthy app. The check now re-runs: after a
-// rendered:false verdict it retries twice (2s apart), and if load
-// has not fired 4s after parse it checks anyway — posting only
-// when something drew, since a false verdict before load would
-// condemn an app that is still loading. A later rendered:true post
-// flips the panel from error/timeout to started; a viz app needs no
-// NVKChess/NVKGame — pixel-verified rendering IS the start signal,
-// and window.NVKApp is the generic hook for viz apps that want to
-// announce themselves.
+// R13-1 (2026-12-09, round-12 live failure #4 — Orbiting Particles
+// "No start signal after 10s" for an app that renders): the mount
+// signal re-checked after a rendered:false verdict, but only THREE
+// times (~6s after load). An app that first draws after that window
+// — deferred init, a slow three.js boot, a canvas created late —
+// was never checked again: the reporter went permanently silent and
+// the panel stayed on "No start signal" / "rendered nothing" forever
+// (proven in a headless probe Dec 9: false mounts at 0.1/2.1/4.1/6.2s,
+// app draws at 15s, no mount ever after). The re-check now runs
+// until a DEADLINE (60s after parse) instead of a count, so any draw
+// inside that window flips the panel to Started. After the deadline
+// a still-false verdict posts once — a never-drawing app still gets
+// its honest "rendered nothing" error — and then the reporter stops.
+// The panel's own 10s timeout is untouched: it is the honest signal
+// for an app that never starts, and a late mount still flips it.
 var __mountPostedOk = false;
 var __loadFired = false;
-var __rechecks = 0;
+var __recheckDeadline = Date.now() + 60000;
+var __finalFalsePosted = false;
 function __later(fn, ms) { if (typeof setTimeout === 'function') setTimeout(fn, ms); }
-function __postMount(a) { try { parent.postMessage({ type: '${APP_MOUNTED_MESSAGE}', hasChess: !!window.NVKChess, hasGame: !!window.NVKGame, hasApp: !!window.NVKApp, rendered: a.rendered, renderDetail: a.detail }, '*'); } catch (e) {} if (a.rendered !== false) __mountPostedOk = true; }
+// R13-3 (2026-12-09, round-12 live failure #3 — preview scroll):
+// the parent can scroll the iframe into view, but it cannot scroll
+// the sandboxed iframe's own document — a game whose header/controls
+// sit above its canvas leaves the canvas below the iframe's fold
+// (520px) no matter what the parent does. The reporter runs INSIDE
+// the iframe, so it scrolls the app's own canvas into view on load
+// and whenever a start posts — only when the canvas is actually out
+// of view, and only the largest canvas (the app's main surface).
+function __scrollCanvasIntoView() {
+  try {
+    var cs = document.querySelectorAll ? document.querySelectorAll('canvas') : [];
+    var target = null;
+    var targetArea = 0;
+    for (var i = 0; i < cs.length; i++) {
+      var r = cs[i].getBoundingClientRect ? cs[i].getBoundingClientRect() : null;
+      if (!r) continue;
+      var area = Math.max(0, r.width) * Math.max(0, r.height);
+      if (area > targetArea) { targetArea = area; target = cs[i]; }
+    }
+    if (!target) return;
+    var tr = target.getBoundingClientRect();
+    var vh = (typeof window !== 'undefined' && window.innerHeight) || 0;
+    if (vh > 0 && (tr.top < 0 || tr.bottom > vh)) target.scrollIntoView({ block: 'start' });
+  } catch (e) {}
+}
+function __postMount(a) { try { parent.postMessage({ type: '${APP_MOUNTED_MESSAGE}', hasChess: !!window.NVKChess, hasGame: !!window.NVKGame, hasApp: !!window.NVKApp, rendered: a.rendered, renderDetail: a.detail }, '*'); } catch (e) {} if (a.rendered !== false) { __mountPostedOk = true; __scrollCanvasIntoView(); } }
 function __checkAndPost(allowFalse) {
   if (__mountPostedOk) return;
   try {
     assessRenderedAsync(document).then(function (a) {
       if (__mountPostedOk) return;
-      if (a.rendered === false && !allowFalse) { if (__rechecks < 3) { __rechecks++; __later(function () { __checkAndPost(false); }, 2500); } return; }
+      if (a.rendered === false && !allowFalse) { if (Date.now() < __recheckDeadline) { __later(function () { __checkAndPost(false); }, 2500); } else if (!__finalFalsePosted) { __finalFalsePosted = true; __postMount(a); } return; }
       __postMount(a);
-      if (a.rendered === false && __rechecks < 3) { __rechecks++; __later(function () { __checkAndPost(true); }, 2000); }
+      if (a.rendered === false && Date.now() < __recheckDeadline) { __later(function () { __checkAndPost(true); }, 2000); }
     });
   } catch (e) {}
 }
-window.addEventListener('load', function () { __loadFired = true; __checkAndPost(true); });
+window.addEventListener('load', function () { __loadFired = true; __scrollCanvasIntoView(); __checkAndPost(true); });
 __later(function () { if (!__loadFired && !__mountPostedOk) __checkAndPost(false); }, 4000);
 </script>`;
 
@@ -420,9 +466,27 @@ export function preparePreviewHtml(content: string): PreparedPreview {
  * sits outside the viewport, so the panel scrolls the canvas into
  * view instead of leaving it below the fold on a phone. Pure, so
  * Node tests can pin it without a browser.
+ *
+ * Round 13 (Dec 9, 2026, same live failure — the scroll still did
+ * not happen on load): the panel lives inside an inner
+ * overflow-y-auto container (the Workspace2D content area) whose
+ * visible bottom sits well above the window bottom on a phone, so
+ * measuring against window.innerHeight alone misses the real fold.
+ * previewIframeNeedsScrollInRect is the same decision against an
+ * ARBITRARY visible rect (the nearest scrollable ancestor's bounds);
+ * the window variant below is that function with viewTop 0.
  */
+export function previewIframeNeedsScrollInRect(
+  rectTop: number,
+  rectBottom: number,
+  viewTop: number,
+  viewBottom: number,
+): boolean {
+  return rectBottom > viewBottom || rectTop < viewTop;
+}
+
 export function previewIframeNeedsScroll(rectTop: number, rectBottom: number, viewportHeight: number): boolean {
-  return rectBottom > viewportHeight || rectTop < 0;
+  return previewIframeNeedsScrollInRect(rectTop, rectBottom, 0, viewportHeight);
 }
 
 // ---------------------------------------------------------------------------

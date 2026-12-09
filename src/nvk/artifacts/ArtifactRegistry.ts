@@ -1,3 +1,5 @@
+import { repairStoredAppHtml } from '../../../services/appRepair';
+
 export interface Artifact {
   id: string;
   type: string;
@@ -8,6 +10,32 @@ export interface Artifact {
   location?: string;
   metadata?: Record<string, unknown>;
   content?: string;
+}
+
+/**
+ * Round 13 (Dec 9, 2026, live failure — stored round-11 chess app
+ * fails to start with "Identifier 'move' has already been
+ * declared"). A built app is stored here, not in DocumentStore, so
+ * the DocumentStore read-path repair never sees it. Repair on load:
+ * duplicate top-level declarations across two classic <script>
+ * blocks pass per-script validation but throw in the browser's
+ * shared global scope. The repair applies to the in-memory copy
+ * only; the stored bytes are left alone until a later persist.
+ * Reported honestly via getLastArtifactRepair() and the
+ * 'nvk-app-repaired' window event (same event DocumentStore uses).
+ */
+export const ARTIFACT_REPAIRED_EVENT = 'nvk-app-repaired';
+
+export interface ArtifactRepairNotice {
+  artifactId: string;
+  title: string;
+  repairs: string[];
+}
+
+let lastArtifactRepair: ArtifactRepairNotice | null = null;
+
+export function getLastArtifactRepair(): ArtifactRepairNotice | null {
+  return lastArtifactRepair;
 }
 
 const STORAGE_KEY = 'nvk-artifacts-v1';
@@ -67,7 +95,23 @@ export class ArtifactRegistry {
       for (const item of parsed) {
         const a = item as Partial<Artifact>;
         if (typeof a?.id === 'string' && typeof a?.type === 'string' && typeof a?.title === 'string') {
-          this.artifacts.set(a.id, a as Artifact);
+          let artifact = a as Artifact;
+          if (typeof artifact.content === 'string' && artifact.content.includes('<script')) {
+            const repaired = repairStoredAppHtml(artifact.content);
+            if (repaired.report.repaired) {
+              artifact = { ...artifact, content: repaired.html };
+              const notice: ArtifactRepairNotice = { artifactId: artifact.id, title: artifact.title, repairs: repaired.report.repairs };
+              lastArtifactRepair = notice;
+              try {
+                if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+                  window.dispatchEvent(new CustomEvent(ARTIFACT_REPAIRED_EVENT, { detail: notice }));
+                }
+              } catch {
+                /* non-DOM environment — getLastArtifactRepair() is the channel */
+              }
+            }
+          }
+          this.artifacts.set(artifact.id, artifact);
         }
       }
     } catch {

@@ -56,12 +56,23 @@ export const APP_MAX_BYTES = 400_000;
  * falling through to Kilo, and only then does the model generate.
  * A 4096-token generation after that burn does not fit in 90s. Split
  * parts are capped at ~100 lines by their prompts (~2,000 tokens of
- * code at most), so split calls request 2048 tokens — roughly half
+ * code at most), so split calls requested 2048 tokens — roughly half
  * the generation time — and the build timeout is 150s, which covers
  * the 45s tier burn plus a full 2048-token generation with margin.
+ * Round 13 (Dec 9, 2026, live failure — chess failed 3/3): the
+ * 2048 budget is WRONG whenever the gateway routes to Kilo. Kilo
+ * burns most of the completion budget on HIDDEN REASONING tokens —
+ * the captured chess part 1 used 1,773 of 2,048 tokens on reasoning,
+ * leaving ~275 visible tokens, so part 1 arrived cut off
+ * mid-statement with no split marker. Split calls now request the
+ * full 4096-token ceiling (the worker's clamp max): even Kilo's
+ * worst observed reasoning draw leaves ~2,300 visible tokens,
+ * enough for the 80-line part 1 and the 110-line part 2. Cost: split
+ * calls take longer; the 150s timeout already budgets for it, and
+ * the alternative is a guaranteed failure whenever Kilo answers.
  * Single calls (non-game apps) keep the 4096 budget.
  */
-export const SPLIT_GATEWAY_MAX_TOKENS = 2048;
+export const SPLIT_GATEWAY_MAX_TOKENS = 4096;
 export const CLOUD_FLAG_KEY = 'nvk-app-builder-cloud';
 
 export type AppEngine = 'verified-template' | 'codexa-gateway';
@@ -292,6 +303,26 @@ export function locateSyntaxError(code: string): { line: number; text: string } 
     /(^|[^=!<>+\-*/%&|^?:,(\[])\s*=\s*;\s*$|\(\s*;\s*\)|\{\s*;\s*\}|\b(let|const|var)\s*;\s*$|,\s*;\s*$/;
   for (let i = 0; i < stripped.length; i++) {
     if (badShape.test(stripped[i]!)) return { line: i + 1, text: lines[i]! };
+    // Round 13 (Dec 9, 2026, live failure — chess failed with
+    // "Lexical declaration cannot appear in a single-statement
+    // context"): `new Function` throws that when a let/const/var is
+    // the bare body of a braceless for/if/while/else — the shape a
+    // squeezed model emits for a compressed placement loop
+    // (`for(...) for(...)` then `let ch = START[r][c];` on the next
+    // line). Flag the declaration line when the previous non-empty
+    // line is such a braceless control header, so the repair prompt
+    // can quote the line. A braced header (`if (x) {`) or a header
+    // ending in `;` never matches.
+    if (/^\s*(let|const|var)\b/.test(stripped[i]!)) {
+      let j = i - 1;
+      while (j >= 0 && stripped[j]!.trim() === '') j--;
+      if (j >= 0) {
+        const prev = stripped[j]!.trim();
+        if (/^(for\s*\(|if\s*\(|while\s*\(|else\b)/.test(prev) && !prev.includes('{') && !prev.endsWith(';')) {
+          return { line: i + 1, text: lines[i]! };
+        }
+      }
+    }
   }
   return null;
 }
@@ -366,7 +397,7 @@ export function buildGatewayPrompt(request: string): string {
     `- Every element the script queries (getElementById, querySelector) MUST exist in the HTML — never query for an element you did not put in the page. A missing element throws on load and the app never starts.\n` +
     `- Keep it compact (under ~150 lines, minimal CSS, short names) — the reply length is limited, so a long file gets cut off.\n` +
     `- Declare every variable with let — never const. A const that is later reassigned throws at runtime.\n` +
-`- Never write a literal </script> inside JavaScript (in a string or innerHTML) — it ends the script early and the rest of the code shows as page text. Write <\/script> instead.\n` +
+`- Never write a literal </script> inside JavaScript (in a string or innerHTML) — it ends the script early and the rest of the code shows as page text. Write <\\/script> instead.\n` +
     `- For 3D apps: use the LOCAL three.js runtime — include <script type="importmap">{"imports":{"three":"./three-sandbox/three.module.min.js","three/addons/":"./three-sandbox/addons/"}}</script> and import from 'three' and 'three/addons/controls/OrbitControls.js'. Never a CDN, never an external script.\n` +
     `- Return ONLY the HTML code. No explanation, no markdown fences.`
   );
@@ -516,7 +547,7 @@ export function buildPart1Prompt(request: string, compact = false, repairErrors?
     `- Write REAL code for everything part 1 contains — no placeholder comments ('// ...', 'TODO', 'rest of the code here'), no empty stub functions. If the slice does not fit, write less of the page, never a stub.\n` +
     `- Keep part 1 under ${compact ? '70' : '100'} lines, minimal CSS, short names.\n` +
     `- Declare every variable with let — never const. A const that is later reassigned throws at runtime.\n` +
-`- Never write a literal </script> inside JavaScript (in a string or innerHTML) — it ends the script early and the rest of the code shows as page text. Write <\/script> instead.\n` +
+`- Never write a literal </script> inside JavaScript (in a string or innerHTML) — it ends the script early and the rest of the code shows as page text. Write <\\/script> instead.\n` +
     `- Return ONLY the HTML code. No explanation, no markdown fences.`
   );
 }
@@ -538,7 +569,7 @@ export function buildPart2Prompt(request: string, part1Tail: string, declared?: 
     `- Return ONLY the continuation, starting right after ${SPLIT_MARKER}: finish the <script>, then close </script>, </body> and </html>.\n` +
     `- Do NOT repeat the doctype, <head>, CSS or body HTML from part 1, and do NOT repeat ${SPLIT_MARKER}.\n` +
     `- Inline JavaScript only — no external scripts. Keep it compact: under 80 lines.\n` +
-    `- Never write a literal </script> inside JavaScript (in a string or innerHTML) — it ends the script early and the rest of the code shows as page text. Write <\/script> instead.\n` +
+    `- Never write a literal </script> inside JavaScript (in a string or innerHTML) — it ends the script early and the rest of the code shows as page text. Write <\\/script> instead.\n` +
     `- Return ONLY the HTML code. No explanation, no markdown fences.`
   );
 }
@@ -608,7 +639,7 @@ export function buildChessPart1Prompt(request: string, compact = false, repairEr
     `- Write REAL code for everything part 1 contains — no placeholder comments ('// ...', 'TODO', 'rest of the code here'), no empty stub functions. If the slice does not fit, write less of the page, never a stub.\n` +
     `- Keep part 1 under ${compact ? '60' : '80'} lines, minimal CSS, short names. If it does not fit, draw FEWER piece details — never drop the loop, never leave a statement unfinished.\n` +
     `- Declare every variable with let — never const. A const that is later reassigned throws at runtime.\n` +
-`- Never write a literal </script> inside JavaScript (in a string or innerHTML) — it ends the script early and the rest of the code shows as page text. Write <\/script> instead.\n` +
+`- Never write a literal </script> inside JavaScript (in a string or innerHTML) — it ends the script early and the rest of the code shows as page text. Write <\\/script> instead.\n` +
     `- Return ONLY the HTML code. No explanation, no markdown fences.`
   );
 }
@@ -658,7 +689,7 @@ export function buildChessPart2Prompt(request: string, part1Tail: string, declar
     `- At the end of part 2, define window.NVKChess = { move(from,to), legalMoves(), status(), board(), turn() } WIRED to the real rules you just wrote — move(from,to) must actually move a piece and return true/false, legalMoves() must return the real legal moves (legalMoves(turn)), status() the real game status. The hook must actually play, never return empty values or stubs.\n` +
     `- Never use this.piece / this.board / this.anything inside an object literal — this is undefined there and the game throws on load. Use plain variables and the window.NVKChess hook instead.\n` +
     `- Keep it compact: under 110 lines, short names. Plain JavaScript in the module script only. If it does not fit, shorten the AI (depth 2, material only) and the CSS — never drop isCheckmate/isStalemate, never drop the hook, never drop the loop.\n` +
-`- Never write a literal </script> inside JavaScript (in a string or innerHTML) — it ends the script early and the rest of the code shows as page text. Write <\/script> instead.\n` +
+`- Never write a literal </script> inside JavaScript (in a string or innerHTML) — it ends the script early and the rest of the code shows as page text. Write <\\/script> instead.\n` +
     `- Return ONLY the HTML code. No explanation, no markdown fences.`
   );
 }
@@ -681,7 +712,7 @@ export function buildGamePart1Prompt(request: string, compact = false, repairErr
     `- Write REAL code for everything part 1 contains — no placeholder comments ('// ...', 'TODO', 'rest of the code here'), no empty stub functions. If the slice does not fit, write less of the page, never a stub.\n` +
     `- Keep part 1 under ${compact ? '70' : '100'} lines, minimal CSS, short names.\n` +
     `- Declare every variable with let — never const. A const that is later reassigned throws at runtime.\n` +
-`- Never write a literal </script> inside JavaScript (in a string or innerHTML) — it ends the script early and the rest of the code shows as page text. Write <\/script> instead.\n` +
+`- Never write a literal </script> inside JavaScript (in a string or innerHTML) — it ends the script early and the rest of the code shows as page text. Write <\\/script> instead.\n` +
     `- Return ONLY the HTML code. No explanation, no markdown fences.`
   );
 }
@@ -706,7 +737,7 @@ export function buildGamePart2Prompt(request: string, part1Tail: string, declare
 - At the end of part 2, define window.NVKGame = { state(), start(), toggleMute() } WIRED to the real game state — state() must return the live { score, lives, phase, over, muted }, start() must actually start/restart the game, toggleMute() must actually mute. The hook must actually play, never return empty values or stubs. a near-miss GRAZE bonus (skimming a hazard boosts the score multiplier and refills boost energy); a boost/overdrive that lets the player smash hazards for bonus points, with a short hit-stop freeze and screen shake on impact; escalating phases that cycle new hazard patterns every ~15 seconds; procedural Web Audio sound effects (pickup chimes that rise in pitch, graze shimmers, low shatter thumps) with the mute button working; collisions, scoring, game over with final score + high score saved on the device, and Play Again resetting cleanly.\n` +
     `- Create the AudioContext ONCE inside start() as a local variable (const audio = new AudioContext()) and use that variable everywhere — never write this.audio or this.background inside an object literal (this is undefined there and the game throws on load).\n` +
     `- Keep it compact: under 90 lines, short names. Plain JavaScript only.\n` +
-`- Never write a literal </script> inside JavaScript (in a string or innerHTML) — it ends the script early and the rest of the code shows as page text. Write <\/script> instead.\n` +
+`- Never write a literal </script> inside JavaScript (in a string or innerHTML) — it ends the script early and the rest of the code shows as page text. Write <\\/script> instead.\n` +
     `- Return ONLY the HTML code. No explanation, no markdown fences.`
   );
 }

@@ -4,7 +4,7 @@ import { nvkEventBus } from '../../src/nvk/events/NVKEventBus';
 import { readCloudEnabled, setCloudEnabled } from '../../services/appBuilder';
 import { deployApp, repoNameFor } from '../../services/appDeploy';
 import { APP_PREVIEW_SELECT_EVENT, readSelectedAppPreviewArtifact } from '../../services/appPreviewSelection';
-import { preparePreviewHtml, APP_MOUNTED_MESSAGE, APP_ERROR_MESSAGE, previewIframeNeedsScroll } from '../../services/appPreview';
+import { preparePreviewHtml, APP_MOUNTED_MESSAGE, APP_ERROR_MESSAGE, previewIframeNeedsScroll, previewIframeNeedsScrollInRect } from '../../services/appPreview';
 
 /**
  * App Preview panel — the builder's front end (Dec 8, 2026 upgrade).
@@ -195,17 +195,57 @@ export function AppPreviewPanel() {
   // settles, scroll the iframe into view — but only when it is
   // actually out of view (previewIframeNeedsScroll), so an
   // already-visible preview never yanks the page.
+  //
+  // Round 13 (Dec 9, 2026, same live failure — the scroll still did
+  // not happen on load): the old check measured the iframe against
+  // window.innerHeight, but the panel lives inside an inner
+  // overflow-y-auto container (the Workspace2D content area) whose
+  // visible bottom sits well above the window bottom on a phone.
+  // An iframe below that container's fold but inside the window
+  // height read as "in view" and never scrolled. The viewport is
+  // now the nearest scrollable ancestor's visible rect (window
+  // viewport only when there is no scrollable ancestor), and the
+  // scroll uses block:'start' so the canvas top lands at the
+  // container top instead of the minimal 'nearest' nudge.
   const scrollPreviewIntoView = useCallback(() => {
     const el = iframeRef.current;
     if (!el || typeof window === 'undefined') return;
+    let viewTop = 0;
+    let viewBottom = window.innerHeight;
+    let node: HTMLElement | null = el.parentElement;
+    while (node) {
+      let oy = '';
+      try {
+        oy = window.getComputedStyle(node).overflowY;
+      } catch {
+        oy = '';
+      }
+      if ((oy === 'auto' || oy === 'scroll') && node.scrollHeight > node.clientHeight + 1) {
+        const r = node.getBoundingClientRect();
+        viewTop = r.top;
+        viewBottom = r.bottom;
+        break;
+      }
+      node = node.parentElement;
+    }
     const r = el.getBoundingClientRect();
-    if (previewIframeNeedsScroll(r.top, r.bottom, window.innerHeight)) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    if (
+      previewIframeNeedsScroll(r.top, r.bottom, window.innerHeight) ||
+      previewIframeNeedsScrollInRect(r.top, r.bottom, viewTop, viewBottom)
+    ) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   }, []);
   useEffect(() => {
     scrollPreviewIntoView();
   }, [selected?.id, mountStatus, scrollPreviewIntoView]);
+  useEffect(() => {
+    // Round 13: layout settles after mount (panel transitions,
+    // fonts) — re-check once so a scroll computed mid-transition is
+    // corrected when the panel reaches its final position.
+    const t = window.setTimeout(scrollPreviewIntoView, 600);
+    return () => window.clearTimeout(t);
+  }, [selected?.id, scrollPreviewIntoView]);
 
   const openInNewTab = () => {
     if (!prepared.html) return;
