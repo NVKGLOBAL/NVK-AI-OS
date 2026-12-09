@@ -231,7 +231,7 @@ const GAME_PART1 =
   `${SPLIT_MARKER}\n`;
 const GAME_PART2 =
   `// game over — procedural audio, graze, overdrive\nvar AC = window.AudioContext || window.webkitAudioContext; ` +
-  `function beep(){ if (!S.muted && AC) { var a = new AC(); } } function endGame(){ S.over = true; }\n</script></body></html>`;
+  `function spawn(){ S.spawned = (S.spawned || 0) + 1; } function beep(){ if (!S.muted && AC) { var a = new AC(); } } function endGame(){ S.over = true; }\n</script></body></html>`;
 
 check('isChessRequest spots chess', isChessRequest('3D holographic chess game where I can play the AI in a game of chess'));
 check('isChessRequest is false for other games', !isChessRequest('Build a brick-breaker game'));
@@ -247,7 +247,7 @@ check('validateChessApp rejects a flat 2D board with no AI', !validateChessApp(G
 check('validateChessApp accepts a 3D + AI split', validateChessApp(CHESS_PART1.replace(SPLIT_MARKER, '') + CHESS_PART2).ok);
 check('validateGameApp rejects a canvas-less app', !validateGameApp(GOOD_APP).ok);
 check('validateGameApp accepts a loop + audio + end-state split', validateGameApp(GAME_PART1.replace(SPLIT_MARKER, '') + GAME_PART2).ok);
-check('validateGameApp accepts "Play Again" + final score as the end state', validateGameApp(`<!DOCTYPE html><html><head><title>G</title></head><body><canvas id="c"></canvas><button id="mute">Mute</button><div>Final Score: 12</div><button>Play Again</button><script>var AC = new AudioContext(); function loop(){ requestAnimationFrame(loop); } loop(); window.NVKGame = { state: function(){ return {}; }, start: function(){}, toggleMute: function(){} };</script></body></html>`).ok);
+check('validateGameApp accepts "Play Again" + final score as the end state', validateGameApp(`<!DOCTYPE html><html><head><title>G</title></head><body><canvas id="c"></canvas><button id="mute">Mute</button><div>Final Score: 12</div><button>Play Again</button><script>var AC = new AudioContext(); function spawn(){} function loop(){ requestAnimationFrame(loop); } loop(); window.NVKGame = { state: function(){ return {}; }, start: function(){ spawn(); }, toggleMute: function(){} };</script></body></html>`).ok);
 {
   // Round 5: a gateway timeout is a failed attempt, not a raw throw —
   // the builder retries once, then fails honestly as
@@ -665,6 +665,105 @@ check('a capitalized pitch deck still routes to document_generation (the name ru
     escapeLiteralScriptCloses(GOOD_APP) === GOOD_APP);
   check('chess part-1 prompt forbids a literal </script> in the code',
     buildChessPart1Prompt('3D holographic chess game').includes('Never write a literal'));
+}
+
+// ------------------------------------------------------------------ round 10
+// Round 10 (Dec 8, 2026, live failure #2 — chess failed 3/3): a split
+// that fails validation now gets ONE repair pass — part 2 regenerated
+// with the specific failures named in its prompt, reusing part 1 —
+// instead of failing outright and re-running the whole split blind.
+console.log('ROUND 10 — SPLIT REPAIR RETRY (mocked fetch)');
+{
+  // A) HTML-invalid split: first part 2 is a syntax error, the repair
+  // part 2 fixes it, and the repair prompt names the failure.
+  const P1 = `<!DOCTYPE html><html><head><title>R</title></head><body><p id="x">hi</p><script>var a = 1;\n${SPLIT_MARKER}`;
+  const BAD_P2 = `var b = ;\n</script></body></html>`;
+  const GOOD_P2 = `var b = 2; console.log(a + b);\n</script></body></html>`;
+  const queue = [P1, BAD_P2, GOOD_P2];
+  const promptsSeen: string[] = [];
+  let qi = 0;
+  const fetchRepair = async (_url: string, init?: { body?: string }) => {
+    promptsSeen.push(JSON.parse(String(init?.body || '{}')).messages?.[0]?.content || '');
+    return mockResponse(200, { text: queue[Math.min(qi++, queue.length - 1)], tier: 'workers-ai' });
+  };
+  const res = await trySplitGenerate(
+    'Build a repair test app',
+    fetchRepair as never,
+    10000,
+    { part1: () => P1, part2: (_req, _tail, _d, errs) => (errs ? `REPAIR — fix these: ${errs.join(' | ')}` : 'PART 2') },
+  );
+  check('split repair retry fixes an HTML-invalid part 2', res.ok && validateAppHtml(res.html).ok, res.ok ? '' : (res as { error: string }).error);
+  check('repair prompt names the validation failure', promptsSeen.length === 3 && promptsSeen[2].includes('REPAIR') && /syntax/i.test(promptsSeen[2]), `${promptsSeen.length} calls`);
+  check('repair retry is bounded to one extra call', promptsSeen.length === 3, `${promptsSeen.length} calls`);
+}
+{
+  // B) Chess split with valid HTML but no checkmate/stalemate rules:
+  // the repair part 2 adds them and the game validates. This is the
+  // exact live failure #2, attempt 3.
+  const BAD_CHESS_PART2 = `// no rules here\nvar x = 1;\n</script></body></html>`;
+  const queue = [CHESS_PART1, BAD_CHESS_PART2, CHESS_PART2];
+  const promptsSeen: string[] = [];
+  let qi = 0;
+  const fetchChessRepair = async (_url: string, init?: { body?: string }) => {
+    promptsSeen.push(JSON.parse(String(init?.body || '{}')).messages?.[0]?.content || '');
+    return mockResponse(200, { text: queue[Math.min(qi++, queue.length - 1)], tier: 'workers-ai' });
+  };
+  const app = await buildApp('3D holographic chess game where I can play the AI in a game of chess', { fetchImpl: fetchChessRepair as never, maxAttempts: 1 });
+  check('chess split repair retry adds the missing rules', app.engine === 'codexa-gateway' && validateChessApp(app.html).ok && validateAppHtml(app.html).ok);
+  check('chess repair prompt names checkmate', promptsSeen.some((p) => p.includes('REPAIR') && p.toLowerCase().includes('checkmate')), promptsSeen.filter((p) => p.includes('REPAIR')).join(' | ').slice(0, 200));
+}
+{
+  // C) Always-invalid chess: honest failure, bounded calls. One
+  // pipeline attempt = full (p1, p2, repair) + compact (p1, p2) = 5
+  // calls, no runaway retry loop.
+  const BAD_CHESS_PART2 = `// no rules here\nvar x = 1;\n</script></body></html>`;
+  let calls = 0;
+  const fetchAlwaysBad = async (_url: string, init?: { body?: string }) => {
+    calls++;
+    const prompt = JSON.parse(String(init?.body || '{}')).messages?.[0]?.content || '';
+    return mockResponse(200, { text: prompt.includes('Write PART 1') ? CHESS_PART1 : BAD_CHESS_PART2, tier: 'workers-ai' });
+  };
+  let msg = '';
+  try {
+    await buildApp('3D holographic chess game where I can play the AI in a game of chess', { fetchImpl: fetchAlwaysBad as never, maxAttempts: 1 });
+  } catch (e) {
+    msg = String((e as Error)?.message || e);
+  }
+  check('always-invalid chess fails honestly with the contract named', msg.includes('APP_GENERATION_FAILED') && msg.includes('NVKChess'), msg.slice(0, 200));
+  check('always-invalid chess is bounded (5 calls for one pipeline attempt)', calls === 5, `${calls} calls`);
+}
+{
+  // D) Truncated part 2: the continuation finishes it; and when the
+  // continuation ALSO truncates, the repair pass saves the split.
+  const TRUNC_P2 = `// rules start\nvar m = 1;\n`;
+  const CONT_P2 = `// checkmate stalemate minimax\nfunction aiMove(){ return bestMove(); }\n</script></body></html>`;
+  const queueD1 = [CHESS_PART1, TRUNC_P2, CONT_P2];
+  let qi1 = 0;
+  const fetchD1 = mockFetch(queueD1.map((t) => mockResponse(200, { text: t, tier: 'workers-ai' })));
+  const appD1 = await buildApp('3D holographic chess game where I can play the AI in a game of chess', { fetchImpl: fetchD1 as never, maxAttempts: 1 });
+  check('truncated part 2 is finished by the continuation call', validateChessApp(appD1.html).ok && validateAppHtml(appD1.html).ok);
+  const TRUNC_CONT = `// still going, no close\nvar n = 2;\n`;
+  const queueD2 = [CHESS_PART1, TRUNC_P2, TRUNC_CONT, CHESS_PART2];
+  const promptsSeen: string[] = [];
+  let qi2 = 0;
+  const fetchD2 = async (_url: string, init?: { body?: string }) => {
+    promptsSeen.push(JSON.parse(String(init?.body || '{}')).messages?.[0]?.content || '');
+    return mockResponse(200, { text: queueD2[Math.min(qi2++, queueD2.length - 1)], tier: 'workers-ai' });
+  };
+  const appD2 = await buildApp('3D holographic chess game where I can play the AI in a game of chess', { fetchImpl: fetchD2 as never, maxAttempts: 1 });
+  check('continuation that also truncates is saved by the repair pass', validateChessApp(appD2.html).ok && validateAppHtml(appD2.html).ok);
+  check('repair after double truncation names the truncation', promptsSeen.some((p) => p.includes('REPAIR') && /truncat/i.test(p)), promptsSeen.filter((p) => p.includes('REPAIR')).join(' | ').slice(0, 200));
+}
+{
+  // Secondary (round 10): Aether Drift generated and started but the
+  // canvas stayed empty — one green dot, nothing spawned in ~15s,
+  // Score 0. Cheap lever, not a redesign: the game contract now
+  // demands the first hazard within 2 seconds of start() and
+  // continuous spawning, and the validator enforces a spawn
+  // mechanism so a spawn-less game gets the repair pass.
+  check('game part-2 prompt demands first hazard within 2 seconds of start', buildGamePart2Prompt('arcade game', 'tail').includes('within 2 seconds of start()'));
+  check('game validation rejects a game with no spawn mechanism', !validateGameApp(`<!DOCTYPE html><html><head><title>G</title></head><body><canvas id="c"></canvas><button id="mute">Mute</button><div>Game Over</div><script>var AC = new AudioContext(); function loop(){ requestAnimationFrame(loop); } loop(); window.NVKGame = { state: function(){ return {}; }, start: function(){}, toggleMute: function(){} };</script></body></html>`).ok);
+  check('game validation accepts the split fixture with a spawn function', validateGameApp(GAME_PART1.replace(SPLIT_MARKER, '') + GAME_PART2).ok);
 }
 
 if (failures > 0) {

@@ -36,7 +36,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { runResearchReport } from './researchReport';
-import { documentStore } from './DocumentStore';
+import { documentStore, onDocumentCreated, onDocumentUpdated } from './DocumentStore';
 import { nvkRuntime } from '../src/nvk/runtime/NVKRuntime';
 import { taskEngine } from './TaskEngine';
 import { artifactRegistry } from '../src/nvk/artifacts/ArtifactRegistry';
@@ -162,6 +162,73 @@ const engine = readFileSync('services/TaskEngine.ts', 'utf8');
 check('TaskEngine can complete a task', engine.includes('completeTask(taskId: string'));
 const runtime = readFileSync('src/nvk/runtime/NVKRuntime.ts', 'utf8');
 check('runtime records executed runs in the TaskEngine', runtime.includes('taskEngine.createTask(req.input)') && runtime.includes("taskEngine.completeTask(runTask.id, 'COMPLETED'"));
+
+// 4 — round 10 (Dec 8, 2026, live failure #3): a research run on a
+// NEW topic creates a NEW document id, and the workspace kept showing
+// the older document until a manual reload — the update subscription
+// is same-id-only by design. The store now fires a separate CREATED
+// event (only createDocument fires it), and the workspace subscribes
+// and switches to the new document in place.
+const createdIds: string[] = [];
+const updatedIds: string[] = [];
+const stopCreated = onDocumentCreated((id) => {
+  createdIds.push(id);
+});
+const stopUpdated = onDocumentUpdated((id) => {
+  updatedIds.push(id);
+});
+const newTopicReport = await runResearchReport('Texas solar incentives', {
+  searchFn: stubSearch,
+  fetchImpl: gatewayFetch,
+});
+check(
+  'research on a NEW topic creates a new document id (not an update of the old one)',
+  newTopicReport.documentId !== report.documentId,
+  `${newTopicReport.documentId} vs ${report.documentId}`,
+);
+check(
+  'create fires the DOCUMENT_CREATED event with the new id',
+  createdIds.includes(newTopicReport.documentId),
+  `created: ${createdIds.join(', ')}`,
+);
+check(
+  'create also notifies the update channel (round-9 subscribers keep working)',
+  updatedIds.includes(newTopicReport.documentId),
+  `updated: ${updatedIds.join(', ')}`,
+);
+const createdBeforeUpdate = createdIds.length;
+await documentStore.updateDocument(newTopicReport.documentId, { content: `${(await documentStore.getDocument(newTopicReport.documentId))?.content || ''}\n\nUpdated.` });
+check(
+  'updateDocument does NOT fire the created event',
+  createdIds.length === createdBeforeUpdate,
+  `created grew ${createdBeforeUpdate} -> ${createdIds.length}`,
+);
+check(
+  'updateDocument still fires the update event',
+  updatedIds.filter((id) => id === newTopicReport.documentId).length >= 2,
+  `updated: ${updatedIds.join(', ')}`,
+);
+stopCreated();
+stopUpdated();
+check(
+  'workspace subscribes to the created event and switches to the new document',
+  workspace.includes('onDocumentCreated(async (id)') &&
+    workspace.includes('if (id === docIdRef.current) return;') &&
+    workspace.includes('setDocId(stored.id)') &&
+    workspace.includes('setDocTitle(stored.title)'),
+  'created subscription / switch missing in DocumentWorkspace',
+);
+check(
+  'workspace shows the switched-in title from state, not the stale prop',
+  workspace.includes('const [docTitle, setDocTitle] = useState<string>(initialTitle)') &&
+    workspace.includes('<span>{docTitle}</span>') &&
+    workspace.includes('title: docTitle,'),
+  'docTitle state missing in DocumentWorkspace',
+);
+check(
+  'created event constant is exported for window-event subscribers',
+  readFileSync('services/DocumentStore.ts', 'utf8').includes("DOCUMENT_CREATED_EVENT = 'nvk-document-created'"),
+);
 
 if (failures > 0) {
   console.error(`\n${failures} check(s) failed.`);

@@ -232,6 +232,7 @@ export class DocumentStore {
       memoryDocuments.set(doc.id, doc);
     }
     notifyDocumentUpdated(doc.id);
+    notifyDocumentCreated(doc.id);
     return doc;
   }
 
@@ -355,6 +356,51 @@ function notifyDocumentUpdated(id: string): void {
   try {
     if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
       window.dispatchEvent(new CustomEvent(DOCUMENT_UPDATED_EVENT, { detail: { id } }));
+    }
+  } catch {
+    /* non-DOM environment — listeners above are the channel */
+  }
+}
+
+/**
+ * Document-CREATED subscription (round 10, Dec 8, 2026, live failure
+ * #3): the update channel above is same-id-only by design — an
+ * update to a DIFFERENT document must never clobber what the user is
+ * looking at. But a research run on a NEW topic creates a NEW
+ * document id, so the workspace's update subscription ignored it and
+ * kept showing the older document until a manual reload (exactly one
+ * new .md in the store, workspace stale). A create is a different
+ * event from an update: the workspace switches to the newly created
+ * document. Fired ONLY by createDocument — updateDocument and
+ * deleteDocument never fire it (an update to the open document is
+ * still the update channel's job). Same listener-safety rules as the
+ * update channel: a throwing listener is swallowed, and a window
+ * event (DOCUMENT_CREATED_EVENT) fires alongside.
+ */
+export type DocumentCreatedListener = (id: string) => void;
+
+const documentCreatedListeners = new Set<DocumentCreatedListener>();
+
+export const DOCUMENT_CREATED_EVENT = 'nvk-document-created';
+
+export function onDocumentCreated(listener: DocumentCreatedListener): () => void {
+  documentCreatedListeners.add(listener);
+  return () => {
+    documentCreatedListeners.delete(listener);
+  };
+}
+
+function notifyDocumentCreated(id: string): void {
+  for (const listener of [...documentCreatedListeners]) {
+    try {
+      listener(id);
+    } catch {
+      /* a listener must never break the write */
+    }
+  }
+  try {
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent(DOCUMENT_CREATED_EVENT, { detail: { id } }));
     }
   } catch {
     /* non-DOM environment — listeners above are the channel */

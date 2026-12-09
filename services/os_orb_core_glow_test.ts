@@ -288,7 +288,18 @@ check('fragment shader declares uActivity', src.includes('uniform float uActivit
 check('fragment shader has coreGlow base term', src.includes('float coreGlow = dotProduct * 0.65;'));
 check('glowFactor sum is bounded (round-8 blowout fix)', src.includes('glowFactor = min(glowFactor, 1.6);'));
 check('flow/grid factors are rebalanced (accents, not the light)', src.includes('flowFactor = 1.5,') && src.includes('gridFactor = 1.2,'));
-check('idle orb colour is sovereign green, not cyan', src.includes('new THREE.Vector3(0.03, 1.0, 0.28)'));
+check(
+  // Round 10 (Dec 8, 2026, live failure #1 — the decisive defect):
+  // the idle colour was `new THREE.Vector3(0.03, 1.0, 0.28)` and the
+  // animate loop lerped a THREE.Color toward it — Color.lerp reads
+  // .r/.g/.b off its argument, a Vector3 has none, so the lerp wrote
+  // (NaN, NaN, NaN) into uColor on the first frame and the core
+  // rendered black forever. The targets are Colors now; the Vector3
+  // form is the bug, not the pin. The NaN guard + composer pin live
+  // in services/os_orb_composer_test.ts.
+  'idle orb colour is sovereign green, not cyan (Color lerp target, never Vector3)',
+  src.includes('new THREE.Color(0.03, 1.0, 0.28)') && !src.includes('targetColor = new THREE.Vector3'),
+);
 check('flow lines stand on their own, not on torusCore alone', src.includes('float flowLine = smoothstep(0.7, 1.0, spiralFlow) * (0.3 + torusCore);'));
 check('grid stands on its own, not on torusCore alone', src.includes('(0.3 + torusCore * 0.45)'));
 check(
@@ -309,7 +320,19 @@ check(
     && src.includes('if (maxChannel > 1.1) lighting *= 1.1 / maxChannel;')
     && !src.includes('lighting = min(lighting, vec3(1.1));'),
 );
-check('bloom no longer fires on the whole disc', src.includes('bloomPass.threshold = 0.9;') && src.includes('bloomPass.strength = 0.4;'));
+check(
+  // Round 10 (Dec 8, 2026, live failure #1 — the HalfFloat defect):
+  // the composer moved out of the component into
+  // services/orbComposer.ts (explicit UnsignedByteType target — the
+  // default HalfFloat target died when a pass sampled the read
+  // buffer). The bloom values are pinned there, not in the
+  // component; the composer test covers the target type + pass order.
+  'bloom no longer fires on the whole disc (values now pinned in orbComposer.ts)',
+  readFileSync('services/orbComposer.ts', 'utf8').includes('bloomPass.threshold = ORB_BLOOM_THRESHOLD;') &&
+    readFileSync('services/orbComposer.ts', 'utf8').includes('bloomPass.strength = ORB_BLOOM_STRENGTH;') &&
+    readFileSync('services/orbComposer.ts', 'utf8').includes('export const ORB_BLOOM_THRESHOLD = 0.9;') &&
+    readFileSync('services/orbComposer.ts', 'utf8').includes('export const ORB_BLOOM_STRENGTH = 0.4;'),
+);
 check('orb subscribes to the event bus for activity', src.includes("nvkEventBus.subscribe") && src.includes("orbActivityRef.current = 1.0;"));
 check('animate loop writes uActivity to the shader', src.includes('uniforms.uActivity'));
 

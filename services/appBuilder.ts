@@ -391,7 +391,7 @@ export function buildPart1Prompt(request: string, compact = false): string {
   );
 }
 
-export function buildPart2Prompt(request: string, part1Tail: string, declared?: { names: string[]; elementIds: string[] }): string {
+export function buildPart2Prompt(request: string, part1Tail: string, declared?: { names: string[]; elementIds: string[] }, repairErrors?: string[]): string {
   const declaredNote =
     declared && (declared.names.length > 0 || declared.elementIds.length > 0)
       ? `\nAlready in part 1 — USE these, do NOT re-declare them:\n` +
@@ -403,6 +403,7 @@ export function buildPart2Prompt(request: string, part1Tail: string, declared?: 
     `Continue PART 2 of the single-file HTML web app for this request: ${request}\n\n` +
     `The end of part 1 was:\n${part1Tail}\n` +
     declaredNote +
+    buildPart2RepairNote(repairErrors) +
     `\nRules:\n` +
     `- Return ONLY the continuation, starting right after ${SPLIT_MARKER}: finish the <script>, then close </script>, </body> and </html>.\n` +
     `- Do NOT repeat the doctype, <head>, CSS or body HTML from part 1, and do NOT repeat ${SPLIT_MARKER}.\n` +
@@ -459,7 +460,7 @@ export function buildChessPart1Prompt(request: string, compact = false): string 
   );
 }
 
-export function buildChessPart2Prompt(request: string, part1Tail: string, declared?: { names: string[]; elementIds: string[] }): string {
+export function buildChessPart2Prompt(request: string, part1Tail: string, declared?: { names: string[]; elementIds: string[] }, repairErrors?: string[]): string {
   const declaredNote =
     declared && (declared.names.length > 0 || declared.elementIds.length > 0)
       ? `\nAlready in part 1 — USE these, do NOT re-declare them:\n` +
@@ -471,6 +472,7 @@ export function buildChessPart2Prompt(request: string, part1Tail: string, declar
     `Continue PART 2 of the single-file HTML 3D holographic chess game for this request: ${request}\n\n` +
     `The end of part 1 was:\n${part1Tail}\n` +
     declaredNote +
+    buildPart2RepairNote(repairErrors) +
     `\nRules:\n` +
     `- Return ONLY the continuation, starting right after ${SPLIT_MARKER}: finish the <script>, then close </script>, </body> and </html>.\n` +
     `- Do NOT repeat the doctype, <head>, CSS or body HTML from part 1, and do NOT repeat ${SPLIT_MARKER}.\n` +
@@ -504,7 +506,7 @@ export function buildGamePart1Prompt(request: string, compact = false): string {
   );
 }
 
-export function buildGamePart2Prompt(request: string, part1Tail: string, declared?: { names: string[]; elementIds: string[] }): string {
+export function buildGamePart2Prompt(request: string, part1Tail: string, declared?: { names: string[]; elementIds: string[] }, repairErrors?: string[]): string {
   const declaredNote =
     declared && (declared.names.length > 0 || declared.elementIds.length > 0)
       ? `\nAlready in part 1 — USE these, do NOT re-declare them:\n` +
@@ -516,10 +518,11 @@ export function buildGamePart2Prompt(request: string, part1Tail: string, declare
     `Continue PART 2 of the single-file HTML browser arcade game for this request: ${request}\n\n` +
     `The end of part 1 was:\n${part1Tail}\n` +
     declaredNote +
+    buildPart2RepairNote(repairErrors) +
     `\nRules:\n` +
     `- Return ONLY the continuation, starting right after ${SPLIT_MARKER}: finish the <script>, then close </script>, </body> and </html>.\n` +
     `- Do NOT repeat the doctype, <head>, CSS or body HTML from part 1, and do NOT repeat ${SPLIT_MARKER}.\n` +
-    `- Part 2 must contain: hazards/enemies with clear visual telegraphs before they strike;
+    `- Part 2 must contain: hazards/enemies with clear visual telegraphs before they strike; the FIRST hazard MUST spawn within 2 seconds of start() and hazards must keep spawning continuously — the player must see something to dodge or collect within the first seconds, never an empty canvas. A game that spawns nothing for 15 seconds is a failure.
 - At the end of part 2, define window.NVKGame = { state(), start(), toggleMute() } WIRED to the real game state — state() must return the live { score, lives, phase, over, muted }, start() must actually start/restart the game, toggleMute() must actually mute. The hook must actually play, never return empty values or stubs. a near-miss GRAZE bonus (skimming a hazard boosts the score multiplier and refills boost energy); a boost/overdrive that lets the player smash hazards for bonus points, with a short hit-stop freeze and screen shake on impact; escalating phases that cycle new hazard patterns every ~15 seconds; procedural Web Audio sound effects (pickup chimes that rise in pitch, graze shimmers, low shatter thumps) with the mute button working; collisions, scoring, game over with final score + high score saved on the device, and Play Again resetting cleanly.\n` +
     `- Create the AudioContext ONCE inside start() as a local variable (const audio = new AudioContext()) and use that variable everywhere — never write this.audio or this.background inside an object literal (this is undefined there and the game throws on load).\n` +
     `- Keep it compact: under 90 lines, short names. Plain JavaScript only.\n` +
@@ -551,6 +554,7 @@ export function validateGameApp(html: string): { ok: boolean; errors: string[] }
   const errors: string[] = [];
   if (!/<canvas/i.test(html)) errors.push('no canvas — the game has no playfield');
   if (!/requestAnimationFrame/.test(html)) errors.push('no game loop (requestAnimationFrame)');
+  if (!/spawn/i.test(html)) errors.push('no spawn mechanism — hazards/enemies must spawn during play (the live Aether Drift run spawned nothing for 15 seconds)');
   if (!/AudioContext|webkitAudioContext/.test(html)) errors.push('no procedural audio (Web Audio)');
   if (!/mute/i.test(html)) errors.push('no mute control');
   if (!/game over|gameover|you lose|you lost|game finished|final score|play again/i.test(html)) errors.push('no game-over end state');
@@ -813,15 +817,53 @@ function sleep(ms: number): Promise<void> {
 
 export interface SplitPrompts {
   part1: (request: string, compact: boolean) => string;
-  part2: (request: string, tail: string, declared?: { names: string[]; elementIds: string[] }) => string;
+  /** part2's 4th argument names the validation failures a previous
+      continuation must fix (round 10 repair retry) — absent on the
+      first part-2 call, present on the repair call. */
+  part2: (request: string, tail: string, declared?: { names: string[]; elementIds: string[] }, repairErrors?: string[]) => string;
 }
 
+/**
+ * Round 10 (Dec 8, 2026, live failure #2 — chess failed 3/3): the
+ * repair block a part-2 prompt carries when a previous continuation
+ * failed validation. The model never learns what was wrong unless
+ * the failures are NAMED in its prompt — the old code threw the
+ * whole split away and re-ran it blind, so the retry repeated the
+ * same missing checkmate handling / truncation. Keep it short: the
+ * failures are the whole instruction.
+ */
+export function buildPart2RepairNote(repairErrors?: string[]): string {
+  if (!repairErrors || repairErrors.length === 0) return '';
+  return (
+    `\nREPAIR — a previous continuation FAILED these checks:\n- ${repairErrors.join('\n- ')}\n\n` +
+    `Fix every item above in THIS continuation. Keep part 1's structure and declarations; change only what the failures name. ` +
+    `If a check says the file was truncated or unbalanced, write SHORTER and stop at a complete statement, then close </script>, </body> and </html>.\n`
+  );
+}
+
+/**
+ * Round 10 (Dec 8, 2026, live failure #2 — chess failed 3/3): the
+ * split path now runs the game's own validation here (extraCheck)
+ * instead of leaving it to the caller, and a split that fails
+ * validation gets ONE repair pass before the attempt is abandoned:
+ * part 2 is regenerated with the specific failures named in its
+ * prompt, reusing the same part 1 (part 2 is where the rules / AI /
+ * NVKChess hook live for chess, and the mechanics / hook for arcade
+ * games). The old code threw the whole split away on a validation
+ * failure and re-ran it blind — the retry repeated the same missing
+ * checkmate handling, and the user watched three identical failures.
+ * The repair is bounded to one per split call (not per compact
+ * attempt): the compact retry is itself the second chance for a bad
+ * part 1. A repair that still fails validation falls through to the
+ * compact attempt, then to the caller's honest failure.
+ */
 export async function trySplitGenerate(
   request: string,
   fetchImpl: FetchFn,
   timeoutMs: number = GATEWAY_TIMEOUT_MS,
   prompts: SplitPrompts = { part1: buildPart1Prompt, part2: buildPart2Prompt },
   onProgress?: (stage: string, attempt: number, detail: string) => void,
+  extraCheck?: (html: string) => { ok: boolean; errors: string[] },
 ): Promise<{ ok: true; html: string; tier?: string; model?: string } | { ok: false; error: string }> {
   const debug = typeof process !== 'undefined' && process.env?.NVK_BUILD_DEBUG === '1';
   // Round 9 (Dec 8, 2026, live failure #6): the first attempt used to
@@ -839,6 +881,41 @@ export async function trySplitGenerate(
       onProgress?.('retry', 1, `attempt 1 failed — ${reason} — retrying compact`);
     }
   };
+  // Fetch a part 2 (initial or repair) and, when it truncates, pick
+  // up where it stopped with one continuation call (round 7) instead
+  // of throwing the whole split away.
+  const fetchPart2 = async (promptText: string, compact: boolean): Promise<{ text: string; tier?: string; model?: string }> => {
+    const part2 = await callCodexaText(promptText, fetchImpl, timeoutMs, SPLIT_GATEWAY_MAX_TOKENS);
+    let part2Text = part2.text;
+    if (!part2Text.toLowerCase().includes('</html>')) {
+      onProgress?.('split-continue', compact ? 2 : 1, 'part 2 was cut off — asking the model to finish it');
+      const cont = await callCodexaText(
+        `Continue PART 2 of the HTML file where you stopped — do NOT repeat anything, do NOT start over. The last lines you wrote were:\n${part2Text.slice(-500)}\n\nFinish the remaining JavaScript, then close </script>, </body> and </html>. Return ONLY the continuation code, no explanation.`,
+        fetchImpl,
+        timeoutMs,
+        SPLIT_GATEWAY_MAX_TOKENS,
+      );
+      part2Text = `${part2Text}\n${cont.text}`;
+    }
+    return { text: part2Text, tier: part2.tier, model: part2.model };
+  };
+  // Assemble + targeted repairs + BOTH validations (generic HTML and
+  // the game contract when one is threaded in). Returns the assembled
+  // file with every failure named, so the repair pass can quote them.
+  const assembleAndCheck = (
+    part1Text: string,
+    part2Text: string,
+  ): { assembled: string | null; errors: string[] } => {
+    const assembled0 = assembleSplitParts(part1Text, part2Text);
+    if (!assembled0) return { assembled: null, errors: ['part 1 + part 2 could not be assembled into one file'] };
+    let assembled = assembled0;
+    const repaired = repairAppHtml(assembled);
+    if (repaired.repaired.length > 0) assembled = repaired.html;
+    const errors = [...validateAppHtml(assembled).errors];
+    if (extraCheck) errors.push(...extraCheck(assembled).errors);
+    return { assembled, errors };
+  };
+  let repairUsed = false;
   for (const compact of [false, true]) {
     try {
       onProgress?.('split-part-1', compact ? 2 : 1, compact ? 'split part 1 (compact retry)' : 'split part 1 — skeleton + first half of the script');
@@ -863,47 +940,43 @@ export async function trySplitGenerate(
       const tail = part1Text.slice(-500);
       const declared = declaredInPart1(part1Text);
       onProgress?.('split-part-2', compact ? 2 : 1, compact ? 'split part 2 (compact retry)' : 'split part 2 — rules / mechanics to </html>');
-      const part2 = await callCodexaText(prompts.part2(request, tail, declared), fetchImpl, timeoutMs, SPLIT_GATEWAY_MAX_TOKENS);
-      // Round 7 (Dec 8, 2026, live failure #2): part 2 itself can
-      // truncate — no closing </html> — and the assembled file then
-      // fails validation as truncated. One continuation call picks
-      // up where part 2 stopped instead of throwing the whole split
-      // away.
-      let part2Text = part2.text;
-      if (!part2Text.toLowerCase().includes('</html>')) {
-        onProgress?.('split-continue', compact ? 2 : 1, 'part 2 was cut off — asking the model to finish it');
+      let part2: { text: string; tier?: string; model?: string };
+      try {
+        part2 = await fetchPart2(prompts.part2(request, tail, declared), compact);
+      } catch (e) {
+        if (debug) console.error(`[split] part 2 / continuation call failed (compact=${compact}): ${String((e as Error)?.message || e)}`);
+        reportAttemptFailure(compact, `part 2 was cut off and the continuation call failed (${String((e as Error)?.message || e).slice(0, 100)})`);
+        continue;
+      }
+      const part2Text = part2.text;
+      let { assembled, errors } = assembleAndCheck(part1Text, part2Text);
+      if (errors.length === 0 && assembled) {
+        return { ok: true, html: assembled, tier: part2.tier ?? part1.tier, model: part2.model ?? part1.model };
+      }
+      // Round 10: ONE repair pass with the failures named — regenerate
+      // part 2 from the same part 1 instead of failing outright. The
+      // assembled file exists, so the failures are specific (a missing
+      // checkmate handler, an unbalanced script, a truncation) and the
+      // model can actually fix them; a blind re-run cannot.
+      if (!repairUsed && assembled) {
+        repairUsed = true;
+        onProgress?.('split-repair', compact ? 2 : 1, `split failed validation (${errors.join('; ').slice(0, 100)}) — regenerating part 2 with the failures named`);
         try {
-          const cont = await callCodexaText(
-            `Continue the HTML file where you stopped — do NOT repeat anything, do NOT start over. The last lines you wrote were:\n${part2Text.slice(-500)}\n\nFinish the remaining JavaScript, then close </script>, </body> and </html>. Return ONLY the continuation code, no explanation.`,
-            fetchImpl,
-            timeoutMs,
-            SPLIT_GATEWAY_MAX_TOKENS,
-          );
-          part2Text = `${part2Text}\n${cont.text}`;
+          const repair = await fetchPart2(prompts.part2(request, tail, declared, errors), compact);
+          const repaired = assembleAndCheck(part1Text, repair.text);
+          if (repaired.errors.length === 0 && repaired.assembled) {
+            return { ok: true, html: repaired.assembled, tier: repair.tier ?? part2.tier ?? part1.tier, model: repair.model ?? part2.model ?? part1.model };
+          }
+          if (debug) console.error(`[split] repair still failed validation (compact=${compact}): ${repaired.errors.join('; ')}`);
+          errors = [...errors, ...repaired.errors.filter((e) => !errors.includes(e))];
         } catch (e) {
-          if (debug) console.error(`[split] continuation call failed (compact=${compact}): ${String((e as Error)?.message || e)}`);
-          reportAttemptFailure(compact, `part 2 was cut off and the continuation call failed (${String((e as Error)?.message || e).slice(0, 100)})`);
-          continue;
+          if (debug) console.error(`[split] repair call failed (compact=${compact}): ${String((e as Error)?.message || e)}`);
+          errors = [...errors, `repair retry failed (${String((e as Error)?.message || e).slice(0, 100)})`];
         }
       }
-      let assembled = assembleSplitParts(part1Text, part2Text);
-      if (!assembled) {
-        if (debug) console.error(`[split] assembly produced nothing (compact=${compact})`);
-        reportAttemptFailure(compact, 'part 1 + part 2 could not be assembled into one file');
-        continue;
-      }
-      // Round 7: targeted repairs (duplicate declaration, classic
-      // import) before the validation gate — a split that only fails
-      // on a re-declared name is fixable, not a failed build.
-      const repaired = repairAppHtml(assembled);
-      if (repaired.repaired.length > 0) assembled = repaired.html;
-      const check = validateAppHtml(assembled);
-      if (!check.ok) {
-        if (debug) console.error(`[split] assembly failed validation (compact=${compact}): ${check.errors.join('; ')}`);
-        reportAttemptFailure(compact, `assembled file failed validation (${check.errors.join('; ').slice(0, 120)})`);
-        continue;
-      }
-      return { ok: true, html: assembled, tier: part2.tier ?? part1.tier, model: part2.model ?? part1.model };
+      if (debug) console.error(`[split] assembly failed validation (compact=${compact}): ${errors.join('; ')}`);
+      reportAttemptFailure(compact, `assembled file failed validation (${errors.join('; ').slice(0, 120)})`);
+      continue;
     } catch (e) {
       if (debug) console.error(`[split] transport error (compact=${compact}): ${String((e as Error)?.message || e)}`);
       if (!compact) {
@@ -1002,10 +1075,18 @@ async function attemptBuild(prompt: string, opts: BuildAppOptions, attemptNo: nu
   let gameSplitError: string | null = null;
   if (isGameRequest(request)) {
     const chess = isChessRequest(request);
+    // Round 10: the split runs the game validation itself
+    // (validateChessApp / validateGameApp as extraCheck), so a split
+    // that is valid HTML but missing checkmate handling or the
+    // NVKChess hook gets the ONE repair pass (part 2 regenerated
+    // with the missing pieces named) instead of failing outright.
+    // The fail-fast throw below now fires only after that repair
+    // also failed — buildApp's outer retry is the last resort, not
+    // the first response to a fixable validation failure.
     const split = await trySplitGenerate(request, fetchImpl, timeoutMs, {
       part1: chess ? buildChessPart1Prompt : buildGamePart1Prompt,
       part2: chess ? buildChessPart2Prompt : buildGamePart2Prompt,
-    }, onProgress);
+    }, onProgress, chess ? validateChessApp : validateGameApp);
     if (split.ok) {
       const gameCheck = chess ? validateChessApp(split.html) : validateGameApp(split.html);
       const htmlCheck = validateAppHtml(split.html);

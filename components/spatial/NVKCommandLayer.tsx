@@ -901,13 +901,18 @@ export const NVKCommandLayer: React.FC<NVKCommandLayerProps> = ({
   const badge = getOrbStateBadge();
 
   // Round 8 (Dec 8, 2026, live failure #4): dismissed console — a
-  // small NVK pill at the bottom-right reopens it. The pill sits
-  // above the dock (88px) so it never covers a panel tab.
+  // small NVK pill at the bottom-right reopens it. Round 10: the
+  // pill sat at bottom 88px, INSIDE the dock strip's vertical band
+  // (dock bottom 48px + strip ~72px of padding + icons = top at
+  // ~120px from the viewport bottom), so at 1920px the dock covered
+  // it. It now sits at 132px — 12px clear of the dock's top edge —
+  // a spacing fix, not a z-index change: the dock keeps priority
+  // (z-1100 over the pill's z-1095) by design.
   if (dismissed) {
     return (
       <button
         onClick={() => setDismissed(false)}
-        className="fixed z-[1095] right-3 bottom-[88px] w-11 h-11 rounded-full bg-slate-950/90 border border-cyan-500/40 text-cyan-300 font-mono text-xs font-bold shadow-[0_0_20px_rgba(0,229,255,0.25)] flex items-center justify-center"
+        className="fixed z-[1095] right-3 bottom-[132px] w-11 h-11 rounded-full bg-slate-950/90 border border-cyan-500/40 text-cyan-300 font-mono text-xs font-bold shadow-[0_0_20px_rgba(0,229,255,0.25)] flex items-center justify-center"
         title="Open NVK console"
         aria-label="Open NVK console"
       >

@@ -110,7 +110,18 @@ check('Jarvis applies the guard quality (DPR + tier)', jarvis.includes('ORB_QUAL
 check('Jarvis star field is halved from the legacy 3000', jarvis.includes('count={localPerformanceTier === \'low\' ? 150 : 1500}'));
 const codex = readFileSync('components/CodexOrbSystem.tsx', 'utf8');
 check('Codex background particles are halved (1200 -> 600)', codex.includes('IS_MOBILE ? 400 : 600'));
-check('Codex bloom strength is cut (0.9 -> 0.4, round 7: 0.7 still bloomed the whole core white)', codex.includes('bloomPass.strength = 0.4'));
+// Round 10 (Dec 8, 2026, live failure #1): the composer moved out of
+// the component into services/orbComposer.ts (explicit
+// UnsignedByteType target). The bloom strength 0.4 is pinned there
+// as ORB_BLOOM_STRENGTH, and the component must use the helper —
+// the literal in the component is the OLD location, not the value.
+const orbComposer = readFileSync('services/orbComposer.ts', 'utf8');
+check(
+  'Codex bloom strength is cut (0.9 -> 0.4, round 7: 0.7 still bloomed the whole core white)',
+  orbComposer.includes('bloomPass.strength = ORB_BLOOM_STRENGTH;') &&
+    orbComposer.includes('export const ORB_BLOOM_STRENGTH = 0.4;') &&
+    codex.includes('createImmersiveComposer'),
+);
 const agentCore = readFileSync('components/three/AgentCore.tsx', 'utf8');
 check('AgentCore particles are cut (1000 -> 600)', agentCore.includes("performanceTier === 'low' ? 300 : 600"));
 // Round 5: the guard quality must actually reach the core. Before

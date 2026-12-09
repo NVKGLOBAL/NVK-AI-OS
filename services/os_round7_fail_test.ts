@@ -293,8 +293,17 @@ check(
 
 // ---------------------------------------------------------------- 1 — core glow
 check(
+  // Round 10 (Dec 8, 2026, live failure #1): the composer moved out
+  // of the component into services/orbComposer.ts (explicit
+  // UnsignedByteType target). The bloom values 0.9/0.4 are pinned
+  // there as ORB_BLOOM_THRESHOLD / ORB_BLOOM_STRENGTH; the component
+  // must use the helper.
   'immersive bloom only blooms the brightest peaks (threshold 0.9, strength 0.4 — was 0.5/0.7, bloomed the whole core white)',
-  orbSystem.includes('bloomPass.threshold = 0.9;') && orbSystem.includes('bloomPass.strength = 0.4;'),
+  readFileSync('services/orbComposer.ts', 'utf8').includes('bloomPass.threshold = ORB_BLOOM_THRESHOLD;') &&
+    readFileSync('services/orbComposer.ts', 'utf8').includes('bloomPass.strength = ORB_BLOOM_STRENGTH;') &&
+    readFileSync('services/orbComposer.ts', 'utf8').includes('export const ORB_BLOOM_THRESHOLD = 0.9;') &&
+    readFileSync('services/orbComposer.ts', 'utf8').includes('export const ORB_BLOOM_STRENGTH = 0.4;') &&
+    orbSystem.includes('createImmersiveComposer'),
 );
 check(
   // Round 8 (Dec 8, 2026, live failure #1 — fourth straight live

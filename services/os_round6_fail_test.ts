@@ -104,8 +104,15 @@ check(
 );
 const orbSystem = readFileSync('components/CodexOrbSystem.tsx', 'utf8');
 check(
+  // Round 10 (Dec 8, 2026, live failure #1): the composer moved out
+  // of the component into services/orbComposer.ts (explicit
+  // UnsignedByteType target — the default HalfFloat target died when
+  // a pass sampled the read buffer). The OutputPass still ends the
+  // chain, now in the helper; the component must use the helper.
   'immersive composer ends with an OutputPass (sRGB + tone mapping after bloom)',
-  orbSystem.includes("import { OutputPass }") && orbSystem.includes('composer.addPass(new OutputPass())'),
+  readFileSync('services/orbComposer.ts', 'utf8').includes("import { OutputPass }") &&
+    readFileSync('services/orbComposer.ts', 'utf8').includes('composer.addPass(new OutputPass())') &&
+    orbSystem.includes('createImmersiveComposer'),
 );
 check(
   'immersive renderer tone-maps HDR core values instead of clipping white',

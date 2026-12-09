@@ -4,9 +4,8 @@ import * as THREE from 'three';
 import { createPortal } from 'react-dom';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { createImmersiveComposer } from '../services/orbComposer';
 import { reportOrbFps, ORB_QUALITY_CONFIGS, type OrbQuality } from '../services/orbPerformance';
 import { CSS3DRenderer, CSS3DObject } from 'three/addons/renderers/CSS3DRenderer.js';
 import { gsap } from 'gsap';
@@ -1168,34 +1167,18 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
 
     let composer: EffectComposer | null = null;
     try {
-        const renderScene = new RenderPass(scene, camera);
-        const bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 1.2, 0.4, 0.85);
-        // Dec 8, 2026 (live failure: pale washed-out disc) — the old
-        // threshold 0 bloomed EVERYTHING, including the mid-green core,
-        // washing it pale. Only genuinely bright features (rim, streams)
-        // bloom now; the core keeps its saturated green.
-        // #33 (Dec 8, 2026): strength 0.9 -> 0.7, radius 0.4 -> 0.35 —
-        // the fullscreen bloom pass is the biggest single FPS cost.
-        // Round 7 (Dec 8, 2026, live failure #1 — third straight live
-        // fail): threshold 0.5 still bloomed the whole bright core
-        // (the core's capped 1.1 output sits above 0.5 everywhere),
-        // so the orb read as a blown-out white sphere. 0.9 blooms
-        // only the brightest rim/stream peaks; strength 0.4 keeps the
-        // halo a glow, not a washout.
-        bloomPass.threshold = 0.9;
-        bloomPass.strength = 0.4;
-        bloomPass.radius = 0.35;
-        bloomPassRef.current = bloomPass;
-        composer = new EffectComposer(renderer);
-        composer.addPass(renderScene);
-        composer.addPass(bloomPass);
-        // Dec 8, 2026 (live failure #1 — blown-out white disc): the
-        // composer ended at the bloom pass, so linear HDR values went
-        // to the canvas with no sRGB conversion and no tone mapping.
-        // OutputPass applies the renderer's ACES tone mapping + sRGB
-        // output transform as the final pass — the core reads green,
-        // not clipped white.
-        composer.addPass(new OutputPass());
+        // Round 10 (Dec 8, 2026, live failure #1 — immersive orb never
+        // rendered): the composer is built through createImmersiveComposer
+        // (services/orbComposer.ts), which passes an explicit
+        // UnsignedByteType render target. The bare `new
+        // EffectComposer(renderer)` defaulted to a HalfFloatType target
+        // whose sampled texture renders opaque black in this browser —
+        // the whole of the round-9 immersive failure, proven in situ.
+        // Pass chain and bloom params are unchanged from the shipped
+        // component; only the target type changed.
+        const built = createImmersiveComposer(renderer, scene, camera, width, height);
+        bloomPassRef.current = built.bloomPass;
+        composer = built.composer;
         composerRef.current = composer;
     } catch (e) {
         console.warn("CodexOrbSystem: EffectComposer initialization warning, falling back to direct render", e);
@@ -1854,34 +1837,56 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
               // Dec 8, 2026: the idle orb is sovereign green, not cyan.
               // The core is NVK green; other states keep their meaning
               // (THINKING purple, LISTENING blue, ERROR red).
-              let targetColor = new THREE.Vector3(0.03, 1.0, 0.28); // idle: sovereign green
+              //
+              // Round 10 (Dec 8, 2026, live failure #1 — the immersive
+              // core NEVER rendered, black in every live test): these
+              // targets used to be THREE.Vector3, but uColor is a
+              // THREE.Color and Color.lerp() reads .r/.g/.b off its
+              // argument — a Vector3 has none, so the lerp wrote
+              // (NaN, NaN, NaN) into uColor on the FIRST animation
+              // frame and the core rendered black forever (NaN never
+              // recovers through a later lerp). Proven in situ: the
+              // running app's uColor serialised as
+              // {r:null,g:null,b:null} and the core alone
+              // direct-rendered (0,0,0) with alpha 0.13. The targets
+              // are Colors now, so the lerp is real; and the guard
+              // below resets a non-finite color to idle green, so one
+              // bad frame can never brick the orb again.
+              let targetColor = new THREE.Color(0.03, 1.0, 0.28); // idle: sovereign green
               let stateEntropyBoost = 0;
 
               if (currentNvkState === 'LISTENING') {
-                targetColor = new THREE.Vector3(0.1, 0.65, 1.0);
+                targetColor = new THREE.Color(0.1, 0.65, 1.0);
               } else if (currentNvkState === 'THINKING') {
-                targetColor = new THREE.Vector3(0.75, 0.2, 1.0);
+                targetColor = new THREE.Color(0.75, 0.2, 1.0);
                 stateEntropyBoost = 0.4;
               } else if (currentNvkState === 'ACTING') {
-                targetColor = new THREE.Vector3(0.0, 1.0, 0.55);
+                targetColor = new THREE.Color(0.0, 1.0, 0.55);
                 stateEntropyBoost = 0.25;
               } else if (currentNvkState === 'DISCOVERY') {
-                targetColor = new THREE.Vector3(1.0, 0.75, 0.1);
+                targetColor = new THREE.Color(1.0, 0.75, 0.1);
               } else if (currentNvkState === 'ERROR') {
-                targetColor = new THREE.Vector3(1.0, 0.2, 0.25);
+                targetColor = new THREE.Color(1.0, 0.2, 0.25);
                 stateEntropyBoost = 0.6;
               } else if (currentNvkState === 'WAITING') {
                 // Slice 3: blocked on the user (confirmation pending) —
                 // amber, distinct from THINKING purple and ERROR red.
-                targetColor = new THREE.Vector3(1.0, 0.62, 0.1);
+                targetColor = new THREE.Color(1.0, 0.62, 0.1);
               } else if (currentNvkState === 'COMPLETE') {
                 // Slice 3: a run finished successfully — green, transient
                 // (App settles COMPLETE → IDLE after ~2s).
-                targetColor = new THREE.Vector3(0.1, 1.0, 0.4);
+                targetColor = new THREE.Color(0.1, 1.0, 0.4);
               }
 
               if (orb.material.uniforms.uColor) {
                 orb.material.uniforms.uColor.value.lerp(targetColor, 0.1 * dtSim);
+                // Round 10: a non-finite color bricks the core black
+                // with no recovery (see the targetColor note above).
+                // Reset to idle green instead of rendering NaN.
+                const c = orb.material.uniforms.uColor.value;
+                if (!Number.isFinite(c.r) || !Number.isFinite(c.g) || !Number.isFinite(c.b)) {
+                  c.setRGB(0.03, 1.0, 0.28);
+                }
               }
 
               orb.material.uniforms.uTime.value = elapsedTime * pulseSpeed * (currentNvkState === 'THINKING' ? 2.2 : 1.0);
@@ -2838,7 +2843,9 @@ export const CodexOrbSystem: React.FC<CodexOrbSystemProps> = ({
             onRendererErrorRef.current?.(true);
         }
     };
+
     animate();
+
 
     let localRenderer = renderer;
     let localCssRenderer = cssRenderer;

@@ -4,7 +4,7 @@ import {
   FileText, Presentation, Download, Copy, Check, Sparkles, Plus,
   ChevronLeft, ChevronRight, Edit3, Eye, Layers, ShieldCheck, Share2
 } from 'lucide-react';
-import { documentStore, downloadDocument, onDocumentUpdated, readLastDocumentId, storeLastDocumentId, type StoredDocument } from '../../services/DocumentStore';
+import { documentStore, downloadDocument, onDocumentCreated, onDocumentUpdated, readLastDocumentId, storeLastDocumentId, type StoredDocument } from '../../services/DocumentStore';
 
 interface Slide {
   title: string;
@@ -38,6 +38,12 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
   // reload; the Download button exports the real content as Markdown.
   // docId is null until the document has been saved once.
   const [docId, setDocId] = useState<string | null>(null);
+  // Round 10 (Dec 8, 2026, live failure #3): the title the header
+  // shows is STATE, not the initialTitle prop — when the workspace
+  // switches to a newly created document (created subscription
+  // below), the title must switch with it, or the new document
+  // would render under the old document's name.
+  const [docTitle, setDocTitle] = useState<string>(initialTitle);
   // Round 9 (Dec 8, 2026, live failure #5): the open document's id
   // in a ref, so the update subscription below always compares
   // against the document that is actually open — not a stale closure
@@ -85,6 +91,7 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
           : await documentStore.getDocumentByTitle(initialTitle);
         if (cancelled || !stored) return;
         setDocId(stored.id);
+        setDocTitle(stored.title);
         storeLastDocumentId(stored.id);
         setLoadNote(`Loaded saved document from ${new Date(stored.updatedAt).toLocaleString()}.`);
         if (stored.type === 'pitch_deck' && stored.slides && stored.slides.length > 0) {
@@ -132,8 +139,43 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
     });
   }, []);
 
+  // Round 10 (Dec 8, 2026, live failure #3): the update subscription
+  // above is same-id-only — a research run on a NEW topic creates a
+  // NEW document id, so it was ignored and the workspace kept showing
+  // the older document until a manual reload. A create is a different
+  // event from an update: when a new document is created anywhere
+  // (research, document generation), switch this workspace to it in
+  // place — same load as the mount effect, plus the last-opened
+  // pointer so a reload reopens it. The no-clobber rule for UPDATES
+  // stands: an update to a different document is still ignored.
+  // A create of the document already open is a no-op (the workspace's
+  // own Save path creates then keeps editing the same document).
+  useEffect(() => {
+    return onDocumentCreated(async (id) => {
+      if (id === docIdRef.current) return;
+      try {
+        const stored = await documentStore.getDocument(id);
+        if (!stored) return;
+        setDocId(stored.id);
+        setDocTitle(stored.title);
+        storeLastDocumentId(stored.id);
+        if (stored.type === 'pitch_deck' && stored.slides && stored.slides.length > 0) {
+          setSlides(stored.slides);
+          setDocType('pitch_deck');
+        } else {
+          setDocContent(stored.content);
+          setDocType('document');
+        }
+        setCurrentSlideIndex(0);
+        setLoadNote(`New document — ${stored.title} — opened ${new Date(stored.updatedAt).toLocaleString()}.`);
+      } catch {
+        /* a failed load leaves the old document in place */
+      }
+    });
+  }, []);
+
   const buildStoredDoc = (): Omit<StoredDocument, 'id' | 'createdAt' | 'updatedAt'> => ({
-    title: initialTitle,
+    title: docTitle,
     type: docType,
     content: docType === 'document' ? docContent : '',
     slides: docType === 'pitch_deck' ? slides : undefined,
@@ -206,7 +248,7 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
           </div>
           <div>
             <div className="text-xs font-semibold uppercase tracking-wider text-cyan-300 flex items-center gap-2">
-              <span>{initialTitle}</span>
+              <span>{docTitle}</span>
               <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-500/40 text-emerald-400">
                 LIVING ARTIFACT
               </span>
@@ -411,7 +453,7 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
             {viewMode === 'preview' ? (
               <div className="p-4 bg-slate-900/60 border border-cyan-500/20 rounded-xl space-y-4 text-xs font-sans text-slate-300 leading-relaxed">
                 <div className="text-cyan-400 font-mono font-bold text-sm uppercase tracking-wider border-b border-slate-800 pb-2">
-                  {initialTitle}
+                  {docTitle}
                 </div>
                 <div className="whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-slate-200">
                   {docContent.trim().length > 0
