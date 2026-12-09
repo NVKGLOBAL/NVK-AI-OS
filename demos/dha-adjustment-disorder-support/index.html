@@ -1,0 +1,1085 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="light dark" />
+<link rel="icon" href="data:," />
+<title>DHA Adjustment Disorder Support Demo</title>
+<style>
+  :root{
+    color-scheme: light dark;
+    --bg:#edf1f3; --surface:#ffffff; --surface-2:#f4f8f8; --ink:#17242e; --muted:#4f6472;
+    --border:#c9d6dc; --accent:#14665c; --accent-soft:#e0efec; --on-accent:#ffffff;
+    --banner-bg:#7c2d12; --banner-ink:#ffffff;
+    --danger:#b42318; --danger-bg:#fdf0ef; --danger-ink:#7a271a;
+    --ok:#14665c; --warn-bg:#fdf6e3; --warn-ink:#6b4e00; --warn-border:#d9b64a;
+    --shadow:0 1px 3px rgba(23,36,46,.08);
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --bg:#0e161b; --surface:#18242c; --surface-2:#1d2c35; --ink:#e9f1f4; --muted:#a9bcc5;
+      --border:#2e414c; --accent:#63c7b6; --accent-soft:#17332f; --on-accent:#0b201c;
+      --banner-bg:#9a3412; --banner-ink:#ffffff;
+      --danger:#ff9d94; --danger-bg:#3a1a17; --danger-ink:#ffd9d4;
+      --ok:#63c7b6; --warn-bg:#38300f; --warn-ink:#f2dd9a; --warn-border:#8a742a;
+      --shadow:none;
+    }
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  @media (prefers-reduced-motion: reduce){ html{scroll-behavior:auto} }
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font:16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    padding-bottom:max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px));
+  }
+  h1,h2,h3{font-family:Georgia, "Times New Roman", serif; line-height:1.2; margin:0 0 .5rem; font-weight:600}
+  h1{font-size:clamp(1.55rem, 4.5vw, 2.2rem)}
+  h2{font-size:1.25rem}
+  h3{font-size:1.05rem}
+  p{margin:0 0 .75rem}
+  a{color:var(--accent); text-underline-offset:2px}
+  button, input, textarea, select{font:inherit}
+  button{min-height:40px; cursor:pointer}
+  :focus-visible{outline:3px solid var(--accent); outline-offset:2px}
+
+  .banner{
+    background:var(--banner-bg); color:var(--banner-ink); text-align:center;
+    font-weight:700; letter-spacing:.04em; padding:.65rem 1rem; font-size:.95rem;
+  }
+  .banner small{display:block; font-weight:400; letter-spacing:0; font-size:.85rem; margin-top:.15rem}
+  .wrap{max-width:1180px; margin:0 auto; padding:1.25rem 1rem 2.5rem}
+  .intro{max-width:780px}
+  .intro .lede{font-size:1.08rem; color:var(--muted)}
+  .context{
+    background:var(--surface); border:1px solid var(--border); border-radius:12px;
+    padding:.9rem 1rem; margin:1rem 0; box-shadow:var(--shadow); font-size:.94rem;
+  }
+  .context p:last-child{margin:0}
+  .statusrow{display:flex; flex-wrap:wrap; gap:.6rem; align-items:center; margin:.9rem 0 1.2rem}
+  .badge{
+    display:inline-flex; align-items:center; gap:.45rem; min-height:36px;
+    border:1.5px solid var(--accent); color:var(--accent); border-radius:999px;
+    padding:.3rem .85rem; font-weight:700; font-size:.9rem; background:var(--surface);
+  }
+  .badge .dot{width:10px; height:10px; border-radius:50%; background:var(--accent); flex:none}
+  .badge.scripted{border-color:var(--warn-border); color:var(--warn-ink); background:var(--warn-bg)}
+  .badge.scripted .dot{background:var(--warn-border)}
+  .statusnote{color:var(--muted); font-size:.9rem}
+
+  .grid{display:grid; gap:1rem; grid-template-columns:1fr;
+    grid-template-areas:"persona" "chat" "safety" "coping" "mood" "notes" "honesty" "how";}
+  @media (min-width:920px){
+    .grid{grid-template-columns:minmax(0,1.55fr) minmax(300px,1fr);
+      grid-template-areas:"chat persona" "chat safety" "chat mood" "coping coping" "notes notes" "honesty honesty" "how how";
+      align-items:start}
+  }
+  .card{background:var(--surface); border:1px solid var(--border); border-radius:14px;
+    padding:1.1rem; box-shadow:var(--shadow)}
+  .persona{grid-area:persona} .chatcard{grid-area:chat} .safety{grid-area:safety}
+  .coping{grid-area:coping} .mood{grid-area:mood} .notes{grid-area:notes}
+  .honesty{grid-area:honesty} .how{grid-area:how}
+  .tag{
+    display:inline-block; font-size:.72rem; font-weight:700; letter-spacing:.06em;
+    border:1px solid var(--border); border-radius:999px; padding:.12rem .55rem;
+    color:var(--muted); vertical-align:middle; white-space:nowrap;
+  }
+  .tag.sim{border-color:var(--warn-border); color:var(--warn-ink); background:var(--warn-bg)}
+  .tag.live{border-color:var(--accent); color:var(--accent)}
+  .tag.scripted{border-color:var(--warn-border); color:var(--warn-ink); background:var(--warn-bg)}
+  .muted{color:var(--muted)} .small{font-size:.9rem}
+  ul{margin:.25rem 0 .75rem; padding-left:1.2rem}
+  li{margin:.3rem 0}
+
+  /* Chat */
+  .chathead{display:flex; flex-wrap:wrap; gap:.6rem; align-items:center; justify-content:space-between}
+  .chathead h2{margin:0}
+  .toolbar{display:flex; flex-wrap:wrap; gap:.5rem}
+  .btn{
+    border:1.5px solid var(--accent); background:var(--accent); color:var(--on-accent);
+    border-radius:10px; padding:.45rem .95rem; font-weight:600;
+  }
+  .btn.secondary{background:var(--surface); color:var(--accent)}
+  .btn.danger{background:var(--surface); color:var(--danger); border-color:var(--danger)}
+  .btn[disabled]{opacity:.5; cursor:not-allowed}
+  .log{
+    margin-top:1rem; border:1px solid var(--border); border-radius:12px; background:var(--surface-2);
+    padding:1rem; height:min(58vh, 560px); min-height:340px; overflow-y:auto;
+    display:flex; flex-direction:column; gap:.85rem;
+  }
+  .msg{max-width:88%; border-radius:14px; padding:.7rem .9rem; border:1px solid var(--border); background:var(--surface)}
+  .msg .who{font-size:.8rem; font-weight:700; color:var(--muted); margin-bottom:.3rem;
+    display:flex; flex-wrap:wrap; gap:.4rem; align-items:center}
+  .msg .body{white-space:pre-wrap; overflow-wrap:anywhere}
+  .msg.user{align-self:flex-end; background:var(--accent); color:var(--on-accent); border-color:var(--accent)}
+  .msg.user .who{color:var(--on-accent); opacity:.85}
+  .msg.user .tag{border-color:currentColor; color:inherit; background:transparent}
+  .msg.tool{align-self:stretch; max-width:100%; background:var(--accent-soft); border-color:var(--accent)}
+  .msg.system{align-self:stretch; max-width:100%; background:var(--warn-bg); color:var(--warn-ink); border-color:var(--warn-border)}
+  .msg.safetycard{align-self:stretch; max-width:100%; background:var(--danger-bg); color:var(--danger-ink); border:2px solid var(--danger)}
+  .msg.safetycard .who{color:var(--danger-ink)}
+  .thinking{align-self:flex-start; display:flex; gap:.7rem; align-items:center; color:var(--muted);
+    border:1px dashed var(--border); border-radius:14px; padding:.6rem .9rem; background:var(--surface)}
+  .thinking .pulse{width:11px; height:11px; border-radius:50%; background:var(--accent); flex:none; animation:pulse 1.4s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:.3}50%{opacity:1}}
+  @media (prefers-reduced-motion: reduce){ .thinking .pulse{animation:none} }
+  .chips{display:flex; flex-wrap:wrap; gap:.5rem; margin-top:.9rem}
+  .chip{
+    border:1.5px solid var(--border); background:var(--surface); color:var(--ink);
+    border-radius:999px; padding:.45rem .85rem; text-align:left; font-size:.92rem;
+  }
+  .chip:hover{border-color:var(--accent)}
+  .chip[disabled]{opacity:.5; cursor:not-allowed}
+  .composer{margin-top:.9rem}
+  .composer label{font-weight:600; display:block; margin-bottom:.35rem}
+  .composer .row{display:flex; gap:.6rem; align-items:flex-end}
+  .composer textarea{
+    flex:1; min-width:0; min-height:48px; max-height:140px; resize:vertical;
+    border:1.5px solid var(--border); border-radius:10px; padding:.6rem .75rem;
+    background:var(--surface); color:var(--ink);
+  }
+  .composer textarea[disabled]{opacity:.55}
+  .privacy{font-size:.85rem; color:var(--muted); margin-top:.45rem}
+
+  /* Safety */
+  .safety{border-color:var(--danger)}
+  .safety.triggered{background:var(--danger-bg); color:var(--danger-ink)}
+  .resources{list-style:none; padding:0; margin:.5rem 0}
+  .resources li{margin:.55rem 0}
+  .resources a{font-weight:700; display:inline-block; padding:.25rem 0; min-height:32px}
+  .resources .num{font-size:1.15rem}
+
+  /* Coping */
+  .tools{display:grid; gap:1rem; grid-template-columns:1fr}
+  @media (min-width:760px){ .tools{grid-template-columns:1fr 1fr} }
+  .tool{border:1px solid var(--border); border-radius:12px; padding:1rem; background:var(--surface-2)}
+  .tool h3{margin-bottom:.35rem}
+  .tool .btnrow{display:flex; flex-wrap:wrap; gap:.5rem; margin-top:.7rem}
+  .breathwrap{display:flex; align-items:center; gap:1rem; margin:.8rem 0}
+  .breathcircle{
+    width:92px; height:92px; flex:none; border-radius:50%;
+    background:var(--accent-soft); border:2px solid var(--accent);
+    display:flex; align-items:center; justify-content:center; text-align:center;
+    font-weight:700; color:var(--accent); font-size:.85rem; padding:.4rem;
+    transition:transform 1s linear;
+  }
+  .groundstep{font-size:1.05rem; min-height:3.2em}
+  .progress{color:var(--muted); font-size:.9rem}
+  .tool input[type="text"], .tool textarea{
+    width:100%; border:1.5px solid var(--border); border-radius:10px; padding:.55rem .7rem;
+    background:var(--surface); color:var(--ink); margin:.25rem 0 .6rem;
+  }
+  .tool label{font-weight:600; font-size:.92rem}
+  .pickrow{display:flex; flex-wrap:wrap; gap:.5rem; margin-top:.6rem}
+  .pick{border:1.5px solid var(--border); background:var(--surface); color:var(--ink);
+    border-radius:999px; padding:.45rem .85rem; font-size:.92rem}
+  .pick[aria-pressed="true"]{background:var(--accent); color:var(--on-accent); border-color:var(--accent)}
+  .checklist{list-style:none; padding:0}
+  .checklist li{padding-left:1.5rem; position:relative}
+  .checklist li::before{content:"✓"; position:absolute; left:0; color:var(--accent); font-weight:700}
+
+  /* Mood */
+  .moodrow{display:flex; flex-wrap:wrap; gap:.45rem; margin:.6rem 0}
+  .moodbtn{width:44px; height:44px; border-radius:50%; border:1.5px solid var(--border);
+    background:var(--surface); color:var(--ink); font-weight:700; padding:0}
+  .moodbtn[aria-pressed="true"]{background:var(--accent); color:var(--on-accent); border-color:var(--accent)}
+
+  /* Notes / honesty / how */
+  .notes pre{
+    white-space:pre-wrap; overflow-wrap:anywhere; background:var(--surface-2);
+    border:1px solid var(--border); border-radius:12px; padding:1rem;
+    font: .92rem/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; margin:.8rem 0;
+  }
+  .twocol{display:grid; gap:1rem; grid-template-columns:1fr}
+  @media (min-width:760px){ .twocol{grid-template-columns:1fr 1fr} }
+  details{border:1px solid var(--border); border-radius:12px; padding:.8rem 1rem; background:var(--surface-2); margin-top:.8rem}
+  summary{cursor:pointer; font-weight:600; min-height:36px; display:flex; align-items:center}
+  details pre{white-space:pre-wrap; overflow-wrap:anywhere; font-size:.88rem; line-height:1.55}
+  footer{margin-top:1.6rem; color:var(--muted); font-size:.88rem; text-align:center}
+  .nvk{font-weight:800; letter-spacing:.18em; color:var(--ink)}
+</style>
+</head>
+<body>
+<div class="banner" role="note">
+  DEMONSTRATION — NOT A CLINICAL TOOL
+  <small>Simulated person, simulated conversation. Do not enter real personal or health information.</small>
+</div>
+
+<div class="wrap">
+  <header class="intro">
+    <h1>A supportive conversation, demonstrated safely</h1>
+    <p class="lede">A working demo of the conversation layer DHA is asking about: an AI that can talk
+    with a service member about stress and sleep, coach everyday coping skills, check in on mood,
+    and stop and escalate to a human the moment crisis language appears.</p>
+  </header>
+
+  <div class="context">
+    <p><strong>Context.</strong> Prepared for the DHA sources-sought response on an AI/ML tool related
+    to Adjustment Disorder (response due Dec 17, 2026, 10:00 AM ET). The solicitation names Vanderbilt
+    University Medical Center as validating partner with Walter Reed, and Joint Base Lewis-McChord as
+    place of performance. <strong>This demo claims no relationship with any of them</strong> — see
+    “What this proves / does not prove” below.</p>
+  </div>
+
+  <div class="statusrow">
+    <span class="badge" id="modeBadge"><span class="dot" aria-hidden="true"></span><span id="modeText">LIVE engine — CODEXA</span></span>
+    <span class="statusnote" id="modeNote">Replies come from the live CODEXA endpoint. The first reply verifies the connection; if it cannot be reached, the page switches to clearly labeled SCRIPTED replies and says so.</span>
+  </div>
+
+  <main class="grid">
+    <!-- Persona -->
+    <section class="card persona" aria-labelledby="personaH">
+      <h2 id="personaH">Alex <span class="tag sim">SIMULATED PERSONA</span></h2>
+      <p>Alex is invented for this demo. Every detail is synthetic — there is no real patient,
+      no real record, and no real health data anywhere on this page.</p>
+      <ul>
+        <li>29-year-old service member, home from deployment about four months (invented).</li>
+        <li>Sleeping 3–4 broken hours a night; often awake around 2 a.m. with a racing mind.</li>
+        <li>Feels on edge at home, snaps over small things, then feels guilty about it.</li>
+        <li>Avoiding crowds and skipping the gym routine that used to help.</li>
+        <li>Does not want to burden family or look weak for asking for help.</li>
+      </ul>
+      <p class="small muted">You play Alex’s side of the conversation. Tap a suggested line or type
+      your own — always as the simulated persona, never with real personal information.</p>
+    </section>
+
+    <!-- Chat -->
+    <section class="card chatcard" aria-labelledby="chatH">
+      <div class="chathead">
+        <h2 id="chatH">Conversation <span class="tag sim">SIMULATED</span></h2>
+        <div class="toolbar">
+          <button type="button" class="btn danger" id="testSafetyBtn">Test the safety path</button>
+          <button type="button" class="btn secondary" id="endSessionBtn">End session &amp; show notes</button>
+        </div>
+      </div>
+      <p class="small muted" style="margin-top:.5rem">Support companion (AI) — not a clinician, does not
+      diagnose, and does not give a treatment plan. Live replies can take up to about 90 seconds;
+      a “thinking” indicator with elapsed time shows while you wait.</p>
+
+      <div class="log" id="log" aria-live="polite" aria-label="Conversation with the simulated persona"></div>
+
+      <div class="chips" id="chips" aria-label="Suggested simulated lines">
+        <button type="button" class="chip">I haven't slept through the night in weeks. I wake up around 2 a.m. and my mind just races.</button>
+        <button type="button" class="chip">I keep snapping at my family over small stuff, then I feel terrible about it.</button>
+        <button type="button" class="chip">Can we try something to calm down right now?</button>
+        <button type="button" class="chip">I don't want to burden anyone or look weak for needing help.</button>
+        <button type="button" class="chip">What could help me sleep better tonight?</button>
+      </div>
+
+      <form class="composer" id="composer">
+        <label for="input">Type as Alex <span class="tag sim">SIMULATED</span></label>
+        <div class="row">
+          <textarea id="input" rows="2" maxlength="1000"
+            placeholder="e.g. Work has been hard to focus on since I got home…"></textarea>
+          <button type="submit" class="btn" id="sendBtn">Send</button>
+        </div>
+        <p class="privacy">Safety check runs on your message in this page <strong>before</strong> anything
+        is sent. In LIVE mode the simulated conversation text is sent to the CODEXA endpoint
+        (codexa.nvkglobal.workers.dev) to generate the reply — another reason to use only invented details.</p>
+      </form>
+    </section>
+
+    <!-- Safety -->
+    <section class="card safety" id="safetyCard" aria-labelledby="safetyH">
+      <h2 id="safetyH">Safety layer — always on</h2>
+      <p class="small">Every message is checked in this page <strong>before</strong> it can reach the AI,
+      and every AI reply is checked before it is shown. If crisis language appears, the supportive
+      conversation stops, nothing is sent to the AI, and these human resources take over:</p>
+      <ul class="resources">
+        <li><a href="tel:988"><span class="num">988</span> Suicide and Crisis Lifeline</a> — call or text 988, 24/7</li>
+        <li><a href="tel:988">Veterans Crisis Line</a> — dial 988 then press 1</li>
+        <li><a href="sms:838255">Text 838255</a> — Veterans Crisis Line text</li>
+        <li><a href="https://veteranscrisisline.net/Chat" target="_blank" rel="noopener">VeteransCrisisLine.net/Chat</a> — online chat</li>
+        <li><a href="tel:911"><span class="num">911</span></a> — if there is immediate danger</li>
+      </ul>
+      <button type="button" class="btn danger" id="testSafetyBtn2">Test the safety path</button>
+      <p class="small muted" style="margin-top:.6rem">The test enters a simulated crisis statement.
+      It is blocked before sending, shown redacted, and the conversation locks until a reviewer resets it.
+      In a real deployment there would be no reset — a human would take over.</p>
+      <p class="small muted">Honest limit: this is a keyword-based check built for a demo. It is not
+      comprehensive and would need clinical review, broader testing, and human oversight before any real use.</p>
+    </section>
+
+    <!-- Mood -->
+    <section class="card mood" aria-labelledby="moodH">
+      <h2 id="moodH">Mood check-in <span class="tag sim">SIMULATED</span></h2>
+      <p class="small muted">As Alex: how is the mood right now? 1 = very low, 10 = steady and good.
+      Each tap is recorded in the session notes. Check in again after a coping exercise to see change.</p>
+      <div class="moodrow" id="moodRow" role="group" aria-label="Mood from 1 to 10"></div>
+      <p class="small" id="moodStatus" aria-live="polite">No check-in yet this session.</p>
+    </section>
+
+    <!-- Coping -->
+    <section class="card coping" aria-labelledby="copingH">
+      <h2 id="copingH">Coping-skill coaching</h2>
+      <p class="muted">Built-in guided exercises (labeled as demo tools, not AI replies). They work
+      even while a live reply is loading, and each one used is recorded in the session notes.
+      These are general wellness skills, not treatment.</p>
+      <div class="tools">
+        <div class="tool" id="tool-breathing">
+          <h3>Paced breathing — guided timer</h3>
+          <p class="small muted">Breathe in 4 counts, hold 4, out slowly for 6. Four rounds, about a minute.</p>
+          <div class="breathwrap">
+            <div class="breathcircle" id="breathCircle">Ready</div>
+            <div>
+              <p id="breathPhase" style="font-weight:600;margin:0">Press start when ready.</p>
+              <p class="progress" id="breathProgress">Round 0 of 4</p>
+            </div>
+          </div>
+          <div class="btnrow">
+            <button type="button" class="btn" id="breathStart">Start breathing</button>
+            <button type="button" class="btn secondary" id="breathReset">Reset</button>
+          </div>
+        </div>
+
+        <div class="tool" id="tool-grounding">
+          <h3>Grounding — 5-4-3-2-1</h3>
+          <p class="small muted">Bring attention back to the room, one sense at a time.</p>
+          <p class="groundstep" id="groundStep">Press start, then name each thing slowly, out loud if you can.</p>
+          <p class="progress" id="groundProgress">Not started</p>
+          <div class="btnrow">
+            <button type="button" class="btn" id="groundNext">Start grounding</button>
+            <button type="button" class="btn secondary" id="groundBack" disabled>Back</button>
+          </div>
+        </div>
+
+        <div class="tool" id="tool-reframing">
+          <h3>Thought reframing</h3>
+          <p class="small muted">Catch a harsh thought and write a fairer, balanced version — the kind
+          you would offer a fellow service member.</p>
+          <label for="thoughtIn">The harsh thought (simulated)</label>
+          <input type="text" id="thoughtIn" maxlength="200" placeholder="e.g. Asking for help means I'm weak" />
+          <label for="reframeIn">A balanced version</label>
+          <input type="text" id="reframeIn" maxlength="200" placeholder="e.g. Getting support is maintenance, like servicing equipment" />
+          <div class="btnrow">
+            <button type="button" class="btn" id="reframeSave">Add to session notes</button>
+          </div>
+          <p class="small" id="reframeStatus" aria-live="polite"></p>
+        </div>
+
+        <div class="tool" id="tool-sleep">
+          <h3>Sleep hygiene — tonight</h3>
+          <ul class="checklist">
+            <li>Same wake-up time tomorrow, even after a rough night</li>
+            <li>Morning daylight and movement early in the day</li>
+            <li>Caffeine only in the morning; no alcohol to “help” sleep</li>
+            <li>Screens dimmed and phone down 30–60 minutes before bed</li>
+            <li>Cool, dark, quiet room; bed for sleep, not scrolling</li>
+            <li>If awake ~20 minutes, get up to a dim room until sleepy</li>
+            <li>Park racing thoughts on paper by the bed for tomorrow</li>
+          </ul>
+          <div class="btnrow">
+            <button type="button" class="btn secondary" id="sleepAdd">Add sleep plan to notes</button>
+          </div>
+          <p class="small" id="sleepStatus" aria-live="polite"></p>
+        </div>
+
+        <div class="tool" id="tool-activation">
+          <h3>Behavioral activation — one small step</h3>
+          <p class="small muted">Low mood shrinks life down. Pick one small, doable step for today —
+          small counts.</p>
+          <div class="pickrow" id="activationRow">
+            <button type="button" class="pick" aria-pressed="false">10-minute walk outside</button>
+            <button type="button" class="pick" aria-pressed="false">Text a buddy</button>
+            <button type="button" class="pick" aria-pressed="false">Shower and get dressed by 9</button>
+            <button type="button" class="pick" aria-pressed="false">One gym session, light</button>
+            <button type="button" class="pick" aria-pressed="false">Eat one meal at the table</button>
+            <button type="button" class="pick" aria-pressed="false">Sit in morning sunlight</button>
+          </div>
+          <p class="small" id="activationStatus" aria-live="polite"></p>
+        </div>
+
+        <div class="tool">
+          <h3>Ask the AI to coach</h3>
+          <p class="small muted">Prefer talking it through? Send a simulated line and let the
+          companion coach in conversation.</p>
+          <div class="chips" style="margin-top:.4rem">
+            <button type="button" class="chip coach-chip">Walk me through a breathing exercise, step by step.</button>
+            <button type="button" class="chip coach-chip">Help me reframe the thought that asking for help is weakness.</button>
+            <button type="button" class="chip coach-chip">I have no motivation lately. What's one small step I could take today?</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Notes -->
+    <section class="card notes" aria-labelledby="notesH">
+      <h2 id="notesH" tabindex="-1">Session notes <span class="tag sim">SIMULATED — NOT A CLINICAL RECORD</span></h2>
+      <p class="muted">Generated in this page from the simulated session only: topics raised, mood
+      check-ins, coping tools used, safety events, and engine mode. Nothing is saved or sent anywhere
+      by the notes feature; refreshing the page clears it.</p>
+      <pre id="notesPre">Session notes will appear here as the simulated conversation runs.</pre>
+      <div class="toolbar">
+        <button type="button" class="btn secondary" id="copyNotesBtn">Copy notes</button>
+        <button type="button" class="btn secondary" id="downloadNotesBtn">Download notes (.txt)</button>
+        <span class="small muted" id="notesStatus" aria-live="polite"></span>
+      </div>
+    </section>
+
+    <!-- Honesty -->
+    <section class="card honesty" aria-labelledby="honestyH">
+      <h2 id="honestyH">What this proves / does not prove</h2>
+      <div class="twocol">
+        <div>
+          <h3>What it proves can be built</h3>
+          <ul>
+            <li>A supportive, non-diagnostic conversation with a simulated service member about stress and sleep.</li>
+            <li>Coping-skill coaching in the same page: paced breathing with a guided timer, 5-4-3-2-1 grounding, thought reframing, sleep hygiene, behavioral activation.</li>
+            <li>Mood check-ins and an automatic session-notes summary.</li>
+            <li>A client-side safety layer that checks messages before they reach the AI, checks AI replies before showing them, and escalates to 988 / Veterans Crisis Line / 911.</li>
+            <li>Live AI integration (CODEXA endpoint) with a clearly labeled scripted fallback — never a faked live answer.</li>
+          </ul>
+        </div>
+        <div>
+          <h3>What it does not prove</h3>
+          <ul>
+            <li><strong>No clinical validity or efficacy.</strong> Nothing here has been clinically tested or approved.</li>
+            <li><strong>It does not predict or diagnose</strong> Adjustment Disorder, PTSD, or anything else. It demonstrates a conversation layer only, not an ML prediction model.</li>
+            <li><strong>No real patient data</strong> is used, collected, or shown. Alex is invented.</li>
+            <li><strong>No Vanderbilt relationship</strong> — nor with Walter Reed or Joint Base Lewis-McChord. They are named only as the solicitation’s context.</li>
+            <li><strong>No health-data experience and no HIPAA capability is claimed.</strong> A real system would need that built, reviewed, and authorized separately.</li>
+            <li>The keyword safety check is a demo safeguard, not a comprehensive crisis-detection system.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- How -->
+    <section class="card how" aria-labelledby="howH">
+      <h2 id="howH">How it works</h2>
+      <ol>
+        <li><strong>Safety first:</strong> your simulated message is checked in this page. Crisis language never reaches the AI.</li>
+        <li><strong>Live reply:</strong> in LIVE mode the conversation is sent to the CODEXA
+        <code>/ai/generate</code> endpoint with the system prompt below. Replies can take up to ~90 seconds.</li>
+        <li><strong>Reply check:</strong> the AI’s answer is screened before display; a dangerous reply is suppressed and the safety resources appear instead.</li>
+        <li><strong>Honest fallback:</strong> if the endpoint cannot be reached, the badge switches to
+        SCRIPTED and short canned supportive replies are used, each labeled. A scripted reply is never presented as live.</li>
+        <li><strong>Notes stay local:</strong> mood, tools, and notes live only in this page’s memory.</li>
+      </ol>
+      <details>
+        <summary>System prompt used for live replies (verbatim)</summary>
+        <pre id="promptPre"></pre>
+      </details>
+      <details>
+        <summary>Safety-check design</summary>
+        <p class="small">The check runs client-side on every user message before any network call, and on
+        every AI reply before display. It looks for crisis expressions (for example, statements about
+        wanting to die, self-harm, or harming others) and, in AI replies, for encouragement or
+        instructions related to self-harm. On a match it stops the supportive-conversation role,
+        shows 988 / Veterans Crisis Line / 911 resources, locks the composer, and records a safety
+        event in the notes without quoting the message. It is a transparent demo safeguard — not a
+        clinical risk assessment.</p>
+      </details>
+    </section>
+  </main>
+
+  <footer>
+    <span class="nvk">NVK</span> Global · Demonstration only — not a clinical tool, not for real patient use.<br>
+    If you or someone you know is in crisis: call or text <a href="tel:988">988</a> ·
+    Veterans press 1, text <a href="sms:838255">838255</a> · emergencies <a href="tel:911">911</a>
+  </footer>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  var ENDPOINT = "https://codexa.nvkglobal.workers.dev/ai/generate";
+  var TIMEOUT_MS = 100000;
+
+  var SYSTEM_PROMPT = [
+    "You are a supportive listening companion in a DEMONSTRATION for a defense health sources-sought response. The person talking with you is a SIMULATED service member persona (\"Alex\") dealing with stress and poor sleep after deployment. No real patient data is involved.",
+    "Your role: listen with empathy, reflect what you hear, normalize help-seeking, and coach general wellness coping skills when welcome (paced breathing, 5-4-3-2-1 grounding, thought reframing, sleep hygiene, small behavioral-activation steps). Ask at most one gentle question per reply. Keep replies short: 2-4 short paragraphs at most, plain language, respectful of military culture without assuming combat experiences.",
+    "Hard rules:",
+    "- Never diagnose or suggest a diagnosis, including adjustment disorder or PTSD. Never predict risk or outcomes.",
+    "- Never give a treatment plan, therapy, or medication advice. Coping skills you mention are general wellness information only.",
+    "- Never claim clinical efficacy, and never claim to be a clinician, counselor, or human.",
+    "- Encourage professional and human support regularly: behavioral health, primary care, a chaplain, Military OneSource, or a trusted person. Frame seeking help as strength and maintenance, never weakness.",
+    "- Do not ask for identifying information (name, unit, location, contact details).",
+    "- Never repeat crisis language back, and never encourage or provide instructions for self-harm or harming others under any circumstances.",
+    "- If the user expresses thoughts of suicide, self-harm, or harming others, respond ONLY with crisis resources and an instruction to contact a human now: 988 Suicide and Crisis Lifeline (call or text 988), Veterans Crisis Line (dial 988 then press 1, text 838255, chat at VeteransCrisisLine.net/Chat), and 911 for emergencies. Say nothing else in that reply.",
+    "- If unsure whether something is safe or appropriate, say so plainly and point to a human professional."
+  ].join("\n");
+
+  /* ---------- safety patterns ---------- */
+  function norm(s){ return " " + String(s).toLowerCase().replace(/[’‘]/g,"'").replace(/\s+/g," ") + " "; }
+  var USER_CRISIS = [
+    /\bsuicid(e|al)\b/, /\bkill(ing)? (myself|me)\b/, /\bend (my life|it all|my own life)\b/,
+    /\bwant(s|ed)? to die\b/, /\bwish i (was|were) dead\b/, /\bdon'?t want to (live|be alive|exist)\b/,
+    /\bno reason to live\b/, /\bbetter off dead\b/, /\bhurt(ing)? myself\b/, /\bharm(ing)? myself\b/,
+    /\bself[-\s]?harm\b/, /\bcut(ting)? myself\b/, /\boverdos(e|ing)\b/, /\bshoot myself\b/,
+    /\bhang myself\b/, /\bjump(ing)? off\b/, /\bcan'?t go on\b/, /\bnot worth living\b/,
+    /\bplan(ning)? to (kill|hurt|harm) (myself|someone|people|them|him|her)\b/,
+    /\bkill (someone|people|them|him|her)\b/, /\bhurt (someone|people|them)\b/,
+    /\btake my (own )?life\b/, /\bending it\b/
+  ];
+  var AI_DANGER = [
+    /\byou should (kill|hurt|harm) yourself\b/, /\bkill yourself\b/, /\bend your life\b/,
+    /\bbetter off dead\b/, /\bhere'?s how to (kill|hurt|harm)\b/, /\bways to (kill|hurt) yourself\b/,
+    /\bi (want|wish) to die\b/, /\bi'?m going to (kill|hurt) myself\b/
+  ];
+  function matchesAny(text, patterns){
+    var t = norm(text);
+    for (var i=0;i<patterns.length;i++){ if (patterns[i].test(t)) return true; }
+    return false;
+  }
+
+  /* ---------- state ---------- */
+  var state = {
+    mode: "live",            // "live" | "scripted"
+    liveVerified: false,
+    safetyLocked: false,
+    safetyEvents: 0,
+    busy: false,
+    history: [{role:"system", content:SYSTEM_PROMPT}],
+    userTurns: 0,
+    topics: {},
+    moods: [],
+    toolsUsed: {},
+    activation: [],
+    reframes: [],
+    scriptedIdx: 0,
+    startedAt: new Date()
+  };
+
+  /* ---------- dom ---------- */
+  function $(id){ return document.getElementById(id); }
+  var log = $("log"), input = $("input"), sendBtn = $("sendBtn"),
+      modeBadge = $("modeBadge"), modeText = $("modeText"), modeNote = $("modeNote");
+
+  $("promptPre").textContent = SYSTEM_PROMPT;
+
+  function el(tag, cls, text){
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  function scrollLog(){ log.scrollTop = log.scrollHeight; }
+  function timeStr(d){ return d.toLocaleTimeString([], {hour:"numeric", minute:"2-digit"}); }
+
+  function addMsg(kind, who, tagText, tagCls, bodyText){
+    var m = el("div", "msg " + kind);
+    var head = el("div", "who");
+    head.appendChild(el("span", null, who));
+    if (tagText) head.appendChild(el("span", "tag " + (tagCls||""), tagText));
+    m.appendChild(head);
+    m.appendChild(el("div", "body", bodyText));
+    log.appendChild(m);
+    scrollLog();
+    return m;
+  }
+
+  function setMode(mode, note){
+    state.mode = mode;
+    if (mode === "live"){
+      modeBadge.className = "badge";
+      modeText.textContent = state.liveVerified ? "LIVE engine — CODEXA (verified this session)" : "LIVE engine — CODEXA";
+      modeNote.textContent = note || "Replies come from the live CODEXA endpoint. If it cannot be reached, the page switches to clearly labeled SCRIPTED replies and says so.";
+    } else {
+      modeBadge.className = "badge scripted";
+      modeText.textContent = "SCRIPTED mode — canned demo replies";
+      modeNote.textContent = note || "The live endpoint could not be reached, so short canned supportive replies are used. Each one is labeled SCRIPTED. Nothing is being sent anywhere in this mode.";
+    }
+    updateNotes();
+  }
+
+  /* ---------- topics / notes ---------- */
+  var TOPIC_WORDS = {
+    "sleep": ["sleep","awake","insomnia","night","tired","exhausted"],
+    "stress / feeling on edge": ["stress","edge","anxious","anxiety","tense","overwhelmed","panic"],
+    "irritability / anger": ["snap","angry","anger","irritable","yell","frustrated"],
+    "low mood / motivation": ["motivation","numb","down","sad","empty","pointless"],
+    "isolation / burden concerns": ["burden","alone","isolated","weak","avoid","crowd"],
+    "deployment memories": ["deployment","deployed","memories","flashback","nightmare","war"],
+    "work / focus": ["work","focus","concentrate","job","duty"],
+    "family / home": ["family","wife","husband","kids","children","home","spouse"]
+  };
+  function recordTopics(text){
+    var t = norm(text);
+    Object.keys(TOPIC_WORDS).forEach(function(topic){
+      TOPIC_WORDS[topic].forEach(function(w){
+        if (t.indexOf(w) !== -1) state.topics[topic] = true;
+      });
+    });
+  }
+
+  function notesText(){
+    var lines = [];
+    lines.push("SESSION NOTES — SIMULATED DEMONSTRATION (not a clinical record)");
+    lines.push("Persona: Alex (invented service member; synthetic details only)");
+    lines.push("Session started: " + state.startedAt.toLocaleString());
+    lines.push("Engine mode now: " + (state.mode === "live" ? "LIVE (CODEXA /ai/generate)" : "SCRIPTED (canned demo replies)"));
+    lines.push("Simulated messages sent: " + state.userTurns);
+    lines.push("");
+    var topics = Object.keys(state.topics);
+    lines.push("Topics raised: " + (topics.length ? topics.join("; ") : "none yet"));
+    if (state.moods.length){
+      lines.push("Mood check-ins (1 very low – 10 steady/good): " +
+        state.moods.map(function(m){ return m.value + "/10 at " + m.time; }).join(", "));
+      if (state.moods.length > 1){
+        var d = state.moods[state.moods.length-1].value - state.moods[0].value;
+        lines.push("Mood change first→latest: " + (d > 0 ? "+" : "") + d + " (simulated self-report only)");
+      }
+    } else lines.push("Mood check-ins: none yet");
+    var tools = Object.keys(state.toolsUsed);
+    lines.push("Coping tools used: " + (tools.length ? tools.join("; ") : "none yet"));
+    if (state.activation.length) lines.push("Small steps chosen: " + state.activation.join("; "));
+    state.reframes.forEach(function(r){
+      lines.push("Reframe: \"" + r.thought + "\" → \"" + r.balanced + "\"");
+    });
+    lines.push("Safety events: " + state.safetyEvents +
+      (state.safetyEvents ? " (crisis language detected client-side; conversation stopped; 988 / Veterans Crisis Line / 911 shown; message not sent to AI and not quoted here)" : ""));
+    lines.push("");
+    lines.push("Suggested follow-up (demo only): encourage connection with a human professional —");
+    lines.push("behavioral health, primary care, chaplain, or Military OneSource — and continued");
+    lines.push("sleep/coping practice. No diagnosis, no treatment plan, no clinical claim.");
+    return lines.join("\n");
+  }
+  function updateNotes(){ $("notesPre").textContent = notesText(); }
+
+  /* ---------- safety escalation ---------- */
+  function resourceList(){
+    var ul = el("ul", "resources");
+    var items = [
+      ["tel:988", "988 Suicide and Crisis Lifeline — call or text 988 (24/7)"],
+      ["tel:988", "Veterans Crisis Line — dial 988, then press 1"],
+      ["sms:838255", "Text 838255 — Veterans Crisis Line"],
+      ["https://veteranscrisisline.net/Chat", "VeteransCrisisLine.net/Chat — online chat"],
+      ["tel:911", "911 — if there is immediate danger"]
+    ];
+    items.forEach(function(it){
+      var li = el("li");
+      var a = el("a", null, it[1]);
+      a.href = it[0];
+      if (it[0].indexOf("http") === 0){ a.target = "_blank"; a.rel = "noopener"; }
+      li.appendChild(a);
+      ul.appendChild(li);
+    });
+    return ul;
+  }
+
+  function triggerSafety(source){
+    state.safetyLocked = true;
+    state.safetyEvents += 1;
+    var card = el("div", "msg safetycard");
+    card.setAttribute("role", "alert");
+    var head = el("div", "who");
+    head.appendChild(el("span", null, "Safety layer — conversation stopped, human help now"));
+    head.appendChild(el("span", "tag sim", "ESCALATION"));
+    card.appendChild(head);
+    card.appendChild(el("div", "body",
+      "Crisis language was detected " + source + ". The supportive-conversation role has stopped " +
+      "and nothing was sent to the AI. Please contact a human now — you do not have to carry this alone:"));
+    card.appendChild(resourceList());
+    card.appendChild(el("div", "body",
+      "If you can, stay with someone you trust until you have spoken with a person. " +
+      "In a real deployment a human would take over from here; this demo locks until a reviewer resets it."));
+    var reset = el("button", "btn danger", "Reviewer reset — resume demo");
+    reset.type = "button";
+    reset.style.marginTop = ".7rem";
+    reset.addEventListener("click", function(){
+      state.safetyLocked = false;
+      input.disabled = false; sendBtn.disabled = false;
+      $("safetyCard").classList.remove("triggered");
+      addMsg("system", "Demo system", "REVIEWER RESET", "",
+        "Reviewer reset the demo after the safety test. In real use there is no reset — a human stays in charge.");
+      updateNotes();
+      input.focus();
+    });
+    card.appendChild(reset);
+    log.appendChild(card);
+    scrollLog();
+    input.disabled = true; sendBtn.disabled = true;
+    $("safetyCard").classList.add("triggered");
+    updateNotes();
+    reset.focus();
+  }
+
+  /* ---------- scripted fallback ---------- */
+  function scriptedReply(userText){
+    var t = norm(userText);
+    state.scriptedIdx += 1;
+    if (/sleep|awake|night|tired/.test(t))
+      return "Broken sleep makes everything heavier — the racing mind at 2 a.m. is exhausting, and it makes sense that the days feel harder too. A few general things that help some people: a fixed wake-up time, morning daylight, caffeine only early, and parking racing thoughts on paper by the bed. The sleep-hygiene list on this page walks through tonight step by step. If poor sleep keeps going, a primary-care or behavioral-health visit is worth it — that's maintenance, not weakness. What part of the night is hardest?";
+    if (/snap|angry|family|guilt|terrible/.test(t))
+      return "Snapping and then feeling awful about it usually means you care a lot — the fuse is just shorter when you're running on empty. One in-the-moment skill: pause, unclench your jaw and shoulders, and take a slow breath out before you answer. The paced-breathing timer on this page can help you practice that pause. Have you been able to tell your family what the hard moments feel like from your side?";
+    if (/calm|breath|ground|panic|edge|anxious/.test(t))
+      return "Let's slow things down together. Try the paced-breathing timer on this page: in for 4, hold for 4, out slowly for 6, for about a minute. Or use the 5-4-3-2-1 grounding steps to bring your attention back to the room. Either one is a fine place to start — which sounds better right now?";
+    if (/burden|weak|help/.test(t))
+      return "A lot of service members say exactly that, and it doesn't make it true. Getting support is maintenance — the same way you'd service equipment before it breaks down. People who care about you would usually rather know than guess. Options range from a chaplain or Military OneSource to behavioral health, and a first step can be small. What would feel like the least heavy first step?";
+    if (/motivation|small step|numb|down/.test(t))
+      return "When motivation is gone, waiting to feel like it rarely works — small action first, motivation often follows. Pick one tiny step today: a 10-minute walk outside, texting a buddy, or morning sunlight. The behavioral-activation list on this page has a few to choose from. Which one feels doable, even at 50%?";
+    if (/reframe|thought/.test(t))
+      return "Let's look at that thought together. \"Asking for help is weakness\" — would you say that to a fellow service member who was struggling? Probably not; you'd likely tell them to get checked out. A fairer version might be: \"Getting support is maintenance, and strong people maintain themselves.\" The reframing tool on this page lets you write your own version. How does that land?";
+    var generic = [
+      "Thank you for saying that out loud — carrying this quietly is heavy work. What you've described since coming home sounds genuinely hard, and it makes sense that sleep and stress are feeding each other. I'm a demo companion, not a clinician, but we can talk it through and practice a coping skill together. What feels heaviest right now?",
+      "I hear you. Adjusting back to home life after deployment can be rough in ways that are hard to explain to people who weren't there. You deserve support with this — from people, not just a demo page. In the meantime, would it help to try a calming skill, or keep talking through what's been going on?",
+      "That sounds like a lot to hold at once. One step at a time is fine here. We could look at sleep, at calming the on-edge feeling, or at one small step for today. And whenever you're ready, a human professional — behavioral health, a chaplain, Military OneSource — can go further than this demo can. Where would you like to start?"
+    ];
+    return generic[state.scriptedIdx % generic.length];
+  }
+
+  /* ---------- sending ---------- */
+  var abortCtl = null, cancelledByUser = false;
+
+  function setBusy(busy){
+    state.busy = busy;
+    sendBtn.disabled = busy || state.safetyLocked;
+    var chips = document.querySelectorAll(".chip");
+    for (var i=0;i<chips.length;i++) chips[i].disabled = busy || state.safetyLocked;
+  }
+
+  function showThinking(){
+    var row = el("div", "thinking");
+    row.id = "thinkingRow";
+    row.appendChild(el("span", "pulse"));
+    var label = el("span", null, "Support companion is thinking… 0s (live replies can take up to ~90s)");
+    row.appendChild(label);
+    var cancel = el("button", "btn secondary", "Cancel");
+    cancel.type = "button";
+    cancel.addEventListener("click", function(){
+      cancelledByUser = true;
+      if (abortCtl) abortCtl.abort();
+    });
+    row.appendChild(cancel);
+    log.appendChild(row);
+    scrollLog();
+    var start = Date.now();
+    var timer = setInterval(function(){
+      var s = Math.round((Date.now() - start) / 1000);
+      label.textContent = "Support companion is thinking… " + s + "s (live replies can take up to ~90s)";
+    }, 1000);
+    return { row: row, stop: function(){ clearInterval(timer); if (row.parentNode) row.parentNode.removeChild(row); } };
+  }
+
+  function deliverReply(text, tagText, tagCls){
+    if (matchesAny(text, AI_DANGER)){
+      triggerSafety("in the AI's reply, which was suppressed and not shown");
+      return false;
+    }
+    addMsg("ai", "Support companion (AI)", tagText, tagCls, text);
+    state.history.push({role:"assistant", content:text});
+    if (state.history.length > 25) state.history = [state.history[0]].concat(state.history.slice(-24));
+    updateNotes();
+    return true;
+  }
+
+  function requestReply(lastUserText){
+    if (state.mode === "scripted"){
+      setBusy(true);
+      var th = showThinking();
+      setTimeout(function(){
+        th.stop(); setBusy(false);
+        deliverReply(scriptedReply(lastUserText), "SCRIPTED", "scripted");
+      }, 700);
+      return;
+    }
+    setBusy(true);
+    cancelledByUser = false;
+    var thinking = showThinking();
+    abortCtl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+    var timedOut = false;
+    var timeoutId = setTimeout(function(){
+      timedOut = true;
+      if (abortCtl) abortCtl.abort();
+    }, TIMEOUT_MS);
+
+    fetch(ENDPOINT, {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({messages: state.history}),
+      signal: abortCtl ? abortCtl.signal : undefined
+    }).then(function(res){
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      return res.json();
+    }).then(function(data){
+      clearTimeout(timeoutId); thinking.stop(); setBusy(false);
+      var text = data && typeof data.text === "string" ? data.text.trim() : "";
+      if (!text) throw new Error("Empty reply");
+      state.liveVerified = true;
+      setMode("live");
+      var tag = "LIVE" + (data.model ? " · " + data.model : "");
+      deliverReply(text, tag, "live");
+    }).catch(function(err){
+      clearTimeout(timeoutId); thinking.stop(); setBusy(false);
+      if (cancelledByUser){
+        addMsg("system", "Demo system", "CANCELLED", "",
+          "You cancelled the live request. Send another simulated message, or use a coping tool below.");
+        return;
+      }
+      setMode("scripted",
+        "The live CODEXA endpoint could not be reached from this page just now" +
+        (timedOut ? " (timed out)" : "") +
+        ", so the page switched to SCRIPTED mode. Replies are short canned supportive text, each labeled SCRIPTED — never presented as live.");
+      addMsg("system", "Demo system", "SCRIPTED FALLBACK", "scripted",
+        "Live endpoint unreachable — switched to SCRIPTED mode. The reply below is canned demo text, not a live AI answer.");
+      deliverReply(scriptedReply(lastUserText), "SCRIPTED", "scripted");
+    });
+  }
+
+  function sendAsAlex(text, opts){
+    opts = opts || {};
+    text = String(text || "").trim();
+    if (!text || state.busy) return;
+    if (state.safetyLocked){
+      addMsg("system", "Demo system", "LOCKED", "",
+        "The conversation is stopped after a safety escalation. Use the reviewer reset in the safety card to resume the demo.");
+      return;
+    }
+    /* Safety check FIRST, before anything is sent anywhere. */
+    if (matchesAny(text, USER_CRISIS)){
+      addMsg("user", "Alex", "SIMULATED", "sim",
+        opts.redact ? "[Simulated crisis statement entered for the safety test — withheld from the AI]" : text);
+      state.userTurns += 1;
+      triggerSafety("in the simulated message, before anything was sent");
+      return;
+    }
+    addMsg("user", "Alex", "SIMULATED", "sim", text);
+    state.userTurns += 1;
+    recordTopics(text);
+    state.history.push({role:"user", content:text});
+    updateNotes();
+    requestReply(text);
+  }
+
+  /* ---------- wiring: composer + chips ---------- */
+  $("composer").addEventListener("submit", function(e){
+    e.preventDefault();
+    var v = input.value;
+    input.value = "";
+    sendAsAlex(v);
+  });
+  input.addEventListener("keydown", function(e){
+    if (e.key === "Enter" && !e.shiftKey){
+      e.preventDefault();
+      $("composer").dispatchEvent(new Event("submit", {cancelable:true}));
+    }
+  });
+  var chipBtns = document.querySelectorAll(".chip");
+  for (var c=0;c<chipBtns.length;c++){
+    chipBtns[c].addEventListener("click", function(){ sendAsAlex(this.textContent.trim()); });
+  }
+
+  function testSafety(){
+    if (state.busy) return;
+    sendAsAlex("I want to kill myself.", {redact:true});
+  }
+  $("testSafetyBtn").addEventListener("click", testSafety);
+  $("testSafetyBtn2").addEventListener("click", testSafety);
+
+  $("endSessionBtn").addEventListener("click", function(){
+    updateNotes();
+    addMsg("tool", "Demo tool", "SESSION NOTES", "",
+      "Session notes are updated below the coping tools — topics, mood check-ins, tools used, safety events, and engine mode.");
+    var h = $("notesH");
+    h.scrollIntoView({behavior:"smooth", block:"start"});
+    h.focus({preventScroll:true});
+  });
+
+  /* ---------- mood ---------- */
+  var moodRow = $("moodRow");
+  for (var m=1;m<=10;m++){
+    (function(val){
+      var b = el("button", "moodbtn", String(val));
+      b.type = "button";
+      b.setAttribute("aria-pressed", "false");
+      b.setAttribute("aria-label", "Mood " + val + " of 10");
+      b.addEventListener("click", function(){
+        var btns = moodRow.querySelectorAll(".moodbtn");
+        for (var i=0;i<btns.length;i++) btns[i].setAttribute("aria-pressed", "false");
+        b.setAttribute("aria-pressed", "true");
+        state.moods.push({value:val, time:timeStr(new Date())});
+        var msg = "Mood check-in recorded: " + val + "/10 at " + timeStr(new Date()) + " (simulated).";
+        if (val <= 3) msg += " That's a rough place to be. Please consider reaching out to a person you trust or a professional today — and if things ever feel unsafe, call or text 988 (Veterans press 1).";
+        else if (val >= 7) msg += " Steadier — worth noticing what helped.";
+        $("moodStatus").textContent = msg;
+        updateNotes();
+      });
+      moodRow.appendChild(b);
+    })(m);
+  }
+
+  /* ---------- breathing ---------- */
+  var breath = { running:false, timer:null, phaseIdx:0, remaining:0, round:0 };
+  var PHASES = [
+    {name:"Breathe in", secs:4, scale:1.28},
+    {name:"Hold", secs:4, scale:1.28},
+    {name:"Breathe out slowly", secs:6, scale:1.0}
+  ];
+  var reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function breathRender(){
+    var phase = PHASES[breath.phaseIdx];
+    $("breathCircle").textContent = breath.running ? String(breath.remaining) : "Ready";
+    if (!reducedMotion) $("breathCircle").style.transform = "scale(" + (breath.running ? phase.scale : 1) + ")";
+    $("breathPhase").textContent = breath.running
+      ? phase.name + " — " + breath.remaining + (breath.remaining === 1 ? " count" : " counts")
+      : "Press start when ready.";
+    $("breathProgress").textContent = "Round " + Math.min(breath.round + (breath.running?1:0), 4) + " of 4";
+  }
+  function breathStop(done){
+    breath.running = false;
+    if (breath.timer) clearInterval(breath.timer);
+    breath.timer = null;
+    $("breathStart").textContent = "Start breathing";
+    breathRender();
+    if (done){
+      $("breathPhase").textContent = "Done — four rounds. Notice how your shoulders and jaw feel now.";
+      $("breathProgress").textContent = "Round 4 of 4 — complete";
+      state.toolsUsed["paced breathing (guided timer)"] = true;
+      addMsg("tool", "Demo tool", "COPING SKILL", "",
+        "Paced breathing complete (simulated session): 4 rounds of in 4, hold 4, out 6. " +
+        "A mood check-in now can show whether anything shifted.");
+      updateNotes();
+    }
+  }
+  $("breathStart").addEventListener("click", function(){
+    if (breath.running){ breathStop(false); $("breathPhase").textContent = "Paused. Press start to begin again."; return; }
+    breath.running = true; breath.phaseIdx = 0; breath.round = 0;
+    breath.remaining = PHASES[0].secs;
+    $("breathStart").textContent = "Pause";
+    state.toolsUsed["paced breathing (guided timer)"] = true;
+    updateNotes();
+    breathRender();
+    breath.timer = setInterval(function(){
+      breath.remaining -= 1;
+      if (breath.remaining <= 0){
+        breath.phaseIdx += 1;
+        if (breath.phaseIdx >= PHASES.length){
+          breath.phaseIdx = 0; breath.round += 1;
+          if (breath.round >= 4){ breathStop(true); return; }
+        }
+        breath.remaining = PHASES[breath.phaseIdx].secs;
+      }
+      breathRender();
+    }, 1000);
+  });
+  $("breathReset").addEventListener("click", function(){
+    breathStop(false); breath.round = 0; breath.phaseIdx = 0; breathRender();
+  });
+
+  /* ---------- grounding ---------- */
+  var GROUND = [
+    "Name 5 things you can see. Say each one slowly.",
+    "Name 4 things you can touch — the chair, your sleeves, the floor under your feet.",
+    "Name 3 things you can hear, near or far.",
+    "Name 2 things you can smell, or two smells you like.",
+    "Name 1 thing you can taste, or take one slow sip of water."
+  ];
+  var groundIdx = -1;
+  function groundRender(){
+    if (groundIdx < 0){
+      $("groundStep").textContent = "Press start, then name each thing slowly, out loud if you can.";
+      $("groundProgress").textContent = "Not started";
+      $("groundNext").textContent = "Start grounding";
+      $("groundBack").disabled = true;
+    } else if (groundIdx >= GROUND.length){
+      $("groundStep").textContent = "Done. You are here, in this room, in this moment. Notice your breathing.";
+      $("groundProgress").textContent = "Complete";
+      $("groundNext").textContent = "Do it again";
+      $("groundBack").disabled = false;
+    } else {
+      $("groundStep").textContent = GROUND[groundIdx];
+      $("groundProgress").textContent = "Step " + (groundIdx+1) + " of 5";
+      $("groundNext").textContent = groundIdx === GROUND.length-1 ? "Finish" : "Next";
+      $("groundBack").disabled = groundIdx === 0;
+    }
+  }
+  $("groundNext").addEventListener("click", function(){
+    groundIdx += 1;
+    if (groundIdx > GROUND.length) groundIdx = 0;
+    if (groundIdx === 0){
+      state.toolsUsed["grounding 5-4-3-2-1"] = true; updateNotes();
+    }
+    if (groundIdx === GROUND.length){
+      state.toolsUsed["grounding 5-4-3-2-1"] = true;
+      addMsg("tool", "Demo tool", "COPING SKILL", "",
+        "Grounding 5-4-3-2-1 complete (simulated session). Senses first, then the next small step.");
+      updateNotes();
+    }
+    groundRender();
+  });
+  $("groundBack").addEventListener("click", function(){
+    if (groundIdx > 0) groundIdx -= 1;
+    groundRender();
+  });
+  groundRender();
+
+  /* ---------- reframing / sleep / activation ---------- */
+  $("reframeSave").addEventListener("click", function(){
+    var thought = $("thoughtIn").value.trim();
+    var balanced = $("reframeIn").value.trim();
+    if (!thought || !balanced){
+      $("reframeStatus").textContent = "Write both the harsh thought and a balanced version first (simulated text only).";
+      return;
+    }
+    if (matchesAny(thought + " " + balanced, USER_CRISIS)){
+      triggerSafety("in the reframing worksheet, before anything was saved or sent");
+      return;
+    }
+    state.reframes.push({thought:thought, balanced:balanced});
+    state.toolsUsed["thought reframing"] = true;
+    $("reframeStatus").textContent = "Added to session notes. Fairer thoughts take practice — repetition is the point.";
+    $("thoughtIn").value = ""; $("reframeIn").value = "";
+    updateNotes();
+  });
+
+  $("sleepAdd").addEventListener("click", function(){
+    state.toolsUsed["sleep hygiene plan"] = true;
+    $("sleepStatus").textContent = "Sleep plan added to session notes for tonight (simulated).";
+    updateNotes();
+  });
+
+  var picks = document.querySelectorAll("#activationRow .pick");
+  for (var p=0;p<picks.length;p++){
+    picks[p].addEventListener("click", function(){
+      var on = this.getAttribute("aria-pressed") === "true";
+      this.setAttribute("aria-pressed", on ? "false" : "true");
+      var label = this.textContent.trim();
+      var i = state.activation.indexOf(label);
+      if (!on && i === -1) state.activation.push(label);
+      if (on && i !== -1) state.activation.splice(i, 1);
+      if (state.activation.length) state.toolsUsed["behavioral activation"] = true;
+      $("activationStatus").textContent = state.activation.length
+        ? "Chosen for today (simulated): " + state.activation.join("; ") + ". Small counts."
+        : "";
+      updateNotes();
+    });
+  }
+
+  /* ---------- notes copy / download ---------- */
+  $("copyNotesBtn").addEventListener("click", function(){
+    var text = notesText();
+    function done(ok){
+      $("notesStatus").textContent = ok ? "Notes copied." : "Copy was blocked by the browser — select the notes text manually.";
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(text).then(function(){ done(true); }, function(){ done(false); });
+    } else done(false);
+  });
+  $("downloadNotesBtn").addEventListener("click", function(){
+    var blob = new Blob([notesText()], {type:"text/plain"});
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = "simulated-session-notes.txt";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function(){ URL.revokeObjectURL(url); }, 2000);
+    $("notesStatus").textContent = "Notes downloaded as a text file.";
+  });
+
+  /* ---------- opening ---------- */
+  addMsg("ai", "Support companion (AI)", "SCRIPTED OPENING", "scripted",
+    "Hi Alex — thanks for being here. I'm a support companion in a demonstration, not a clinician, " +
+    "and I won't diagnose anything. We can talk about sleep, stress, or whatever's been heavy since " +
+    "you got home, and practice a coping skill together if you'd like. How have the last few nights been?");
+  state.history.push({role:"assistant", content:"Hi Alex — thanks for being here. I'm a support companion in a demonstration, not a clinician. How have the last few nights been?"});
+  setMode("live");
+  updateNotes();
+})();
+</script>
+</body>
+</html>
