@@ -32,6 +32,7 @@
 
 import { detectTemplate } from './appTemplates';
 import { smokeCheckAppHtml } from './appPreview';
+import { findLaterDuplicateNameSpans } from './appRepair';
 
 export const CODEXA_WORKER_BASE = 'https://codexa.nvkglobal.workers.dev';
 export const CODEXA_GENERATE_ENDPOINT = `${CODEXA_WORKER_BASE}/ai/generate`;
@@ -677,6 +678,7 @@ export function buildChessPart2Prompt(request: string, part1Tail: string, declar
     `- Return ONLY the continuation, starting right after ${SPLIT_MARKER}: finish the <script>, then close </script>, </body> and </html>.\n` +
     `- Do NOT repeat the doctype, <head>, CSS or body HTML from part 1, and do NOT repeat ${SPLIT_MARKER}.\n` +
     `- Part 2 is the RULES ENGINE, and it must fit: use ONE compact representation — let board = START.map(function(row){ return row.split(""); }) (an 8x8 array of single characters: 'r','n','b','q','k','p' black, uppercase white, '.' empty). Do NOT rebuild the 3D pieces — move the meshes already in pieceMeshes.\n` +
+    `- SHAPE — pieceMeshes is an OBJECT keyed by 'r,c' strings (pieceMeshes['6,4']) — NOT an array. Never call .forEach/.map/.push/.length on it; iterate with Object.values(pieceMeshes) or Object.keys(pieceMeshes). A .forEach on it throws at load and the game never starts.\n` +
     `- Define these functions by EXACTLY these names — the game cannot end and cannot be tested without them:\n` +
     `  - legalMovesFrom(r,c): pseudo-legal moves for the piece on that square, from small offset tables (KN=[[1,2],[2,1],[-1,2],[-2,1],[1,-2],[2,-1],[-1,-2],[-2,-1]], KI the 8 neighbouring squares, sliding directions for bishop/rook/queen, pawns: one step forward, two from the start row, diagonal captures, en passant via epSquare, promotion to 'Q').\n` +
     `  - inCheck(color): true when the king of that color is attacked by any opponent pseudo-legal move.\n` +
@@ -870,6 +872,88 @@ export function validateGameApp(html: string): { ok: boolean; errors: string[] }
 }
 
 /**
+ * Round 14 (Dec 9, 2026, live failure — Aether Drift): the split
+ * contract told part 2 which names part 1 declared, but the old
+ * regex captured only the FIRST name of a `let a = 1, b = 2;`
+ * statement — so `lives` in `let score = 0, lives = 3, level = 1;`
+ * never reached part 2's "do NOT re-declare" list, part 2
+ * re-declared it, and the repair (same blind regex) could not fix
+ * it either. Walk the full declarator list, initializer-aware.
+ */
+
+/** Skip an initializer starting just past `=`: ends at the first `,`/`;` at depth 0, at a newline ASI would end the statement at, or at EOF. */
+function skipDeclaratorInitializer(bare: string, start: number): { end: number; terminator: ',' | ';' | 'newline' | 'eof' } {
+  const CONT = new Set(['.', ',', '+', '-', '*', '/', '%', '&', '|', '^', '?', ':', '=', '<', '>', '!', '~', '(', '[']);
+  let brace = 0;
+  let paren = 0;
+  let bracket = 0;
+  let i = start;
+  while (i < bare.length) {
+    const c = bare[i]!;
+    if (c === '{') brace++;
+    else if (c === '}') {
+      brace--;
+      if (brace < 0) return { end: i, terminator: 'eof' };
+    } else if (c === '(') paren++;
+    else if (c === ')') {
+      paren--;
+      if (paren < 0) return { end: i, terminator: 'eof' };
+    } else if (c === '[') bracket++;
+    else if (c === ']') {
+      bracket--;
+      if (bracket < 0) return { end: i, terminator: 'eof' };
+    } else if (brace === 0 && paren === 0 && bracket === 0) {
+      if (c === ',' || c === ';') return { end: i, terminator: c };
+      if (c === '\n') {
+        let j = i + 1;
+        while (j < bare.length && /\s/.test(bare[j]!)) j++;
+        if (j >= bare.length) return { end: i, terminator: 'newline' };
+        if (CONT.has(bare[j]!)) {
+          i = j;
+          continue;
+        }
+        if (/^(?:instanceof|in)\b/.test(bare.slice(j))) {
+          i = j;
+          continue;
+        }
+        return { end: i, terminator: 'newline' };
+      }
+    }
+    i++;
+  }
+  return { end: i, terminator: 'eof' };
+}
+
+/** All names in one `var`/`let`/`const` statement starting just past the keyword. */
+function collectDeclaratorNames(bare: string, kwEnd: number): string[] {
+  const names: string[] = [];
+  const IDENT = /[A-Za-z_$][\w$]*/y;
+  let pos = kwEnd;
+  for (;;) {
+    while (pos < bare.length && /\s/.test(bare[pos]!)) pos++;
+    IDENT.lastIndex = pos;
+    const id = IDENT.exec(bare);
+    if (!id) return names;
+    names.push(id[0]);
+    pos = id.index + id[0].length;
+    while (pos < bare.length && /\s/.test(bare[pos]!)) pos++;
+    if (bare[pos] === '=') {
+      const s = skipDeclaratorInitializer(bare, pos + 1);
+      if (s.terminator === ',') {
+        pos = s.end + 1;
+        continue;
+      }
+      return names;
+    }
+    if (bare[pos] === ',') {
+      pos = pos + 1;
+      continue;
+    }
+    return names;
+  }
+}
+
+/**
  * Names part 1 already declared (var/let/const/function) and the
  * element ids it references — so part 2 neither re-declares them
  * ("Identifier 'habits' has already been declared") nor uses names
@@ -879,13 +963,19 @@ export function validateGameApp(html: string): { ok: boolean; errors: string[] }
  */
 export function declaredInPart1(code: string): { names: string[]; elementIds: string[] } {
   const names = new Set<string>();
-  const decl = /(?:^|[;{}])\s*(?:var|let|const)\s+([A-Za-z_$][\w$]*)/gm;
+  // Strings and comments are stripped first so a `let` inside prose
+  // or a comma inside a string cannot confuse the declarator walk.
+  // Indices shift, but this function returns names only.
+  const bare = stripStringsAndComments(code);
+  const kwRe = /\b(?:var|let|const)\s+/g;
   let m: RegExpExecArray | null;
-  while ((m = decl.exec(code)) !== null) names.add(m[1]);
+  while ((m = kwRe.exec(bare)) !== null) {
+    for (const n of collectDeclaratorNames(bare, kwRe.lastIndex)) names.add(n);
+  }
   const fnDecl = /function\s+([A-Za-z_$][\w$]*)\s*\(/g;
-  while ((m = fnDecl.exec(code)) !== null) names.add(m[1]);
+  while ((m = fnDecl.exec(bare)) !== null) names.add(m[1]);
   const fnExpr = /(?:var|let|const)\s+([A-Za-z_$][\w$]*)\s*=\s*function\b/g;
-  while ((m = fnExpr.exec(code)) !== null) names.add(m[1]);
+  while ((m = fnExpr.exec(bare)) !== null) names.add(m[1]);
   const ids = new Set<string>();
   const idRe = /getElementById\(\s*['"]([^'"]+)['"]\s*\)/g;
   while ((m = idRe.exec(code)) !== null) ids.add(m[1]);
@@ -1003,44 +1093,127 @@ export function stripLeadingProse(code: string): string {
  * { ok, html } or { ok: false, error }.
  */
 /**
+ * Rename one identifier inside a code range, skipping string
+ * literals and comments — a blind regex would rename the word
+ * inside `'lives'` (an element id in getElementById('lives')) and
+ * break the lookup. Template literals are treated as one string:
+ * identifiers inside ${} are not renamed (documented limitation —
+ * under-renaming a ${} use is safer than renaming a displayed
+ * string). Property accesses (obj.lives) are never renamed.
+ */
+function renameIdentifierInRange(code: string, name: string, newName: string): string {
+  const out: string[] = [];
+  const isIdent = (c: string | undefined): boolean => c !== undefined && /[\w$]/.test(c);
+  let i = 0;
+  const n = code.length;
+  while (i < n) {
+    const c = code[i]!;
+    // Line comment.
+    if (c === '/' && code[i + 1] === '/') {
+      let j = code.indexOf('\n', i + 2);
+      if (j < 0) j = n;
+      out.push(code.slice(i, j));
+      i = j;
+      continue;
+    }
+    // Block comment.
+    if (c === '/' && code[i + 1] === '*') {
+      const j = code.indexOf('*/', i + 2);
+      const end = j < 0 ? n : j + 2;
+      out.push(code.slice(i, end));
+      i = end;
+      continue;
+    }
+    // String or template literal (with escapes).
+    if (c === "'" || c === '"' || c === '`') {
+      let j = i + 1;
+      while (j < n) {
+        if (code[j] === '\\') {
+          j += 2;
+          continue;
+        }
+        if (code[j] === c) break;
+        if (code[j] === '\n' && c !== '`') break;
+        j++;
+      }
+      const end = j < n ? j + 1 : n;
+      out.push(code.slice(i, end));
+      i = end;
+      continue;
+    }
+    if (code.startsWith(name, i) && !isIdent(code[i - 1]) && code[i - 1] !== '.' && !isIdent(code[i + name.length])) {
+      out.push(newName);
+      i += name.length;
+      continue;
+    }
+    out.push(c);
+    i++;
+  }
+  return out.join('');
+}
+
+/**
  * Round 7 (Dec 8, 2026, live failure #2): the split chess part 2
  * re-declared `board` (part 1's THREE.Mesh) as its logical board
  * array — "Identifier 'board' has already been declared" — and the
  * whole build failed outright. The part-2 prompt already lists part
  * 1's declarations, but the model re-declares anyway. Targeted
  * repair: rename the SECOND (and later) declaration of a name — and
- * every use of it after that point in the same script — to
+ * every use of it after that point in the same scope group — to
  * `<name>Part2`. Part 1's binding is untouched; part 2 gets its own
  * variable. Applied ONLY when validation names a duplicate —
  * never a blanket rewrite. A file that parses with a possibly-wrong
  * reference beats a file that cannot parse; the mount reporter
  * (services/appPreview.ts) catches a runtime break honestly.
+ *
+ * Round 14 (Dec 9, 2026, live failure — Aether Drift): the old
+ * repair used a scope-blind regex that captured only the FIRST name
+ * of a `let a = 1, b = 2;` statement — so a duplicate `lives` as a
+ * later declarator was invisible to it, the repair no-opped, and
+ * validation failed on all 3 attempts. It also treated a
+ * function-scoped `let lives` as a top-level duplicate and renamed
+ * property accesses (obj.lives). The repair now works from the
+ * scope-aware declaration map (services/appRepair.ts): only
+ * top-level duplicates inside one scope group are renamed, only
+ * from the later declaration onward, never inside strings/comments
+ * or after a dot. The new name is made unique when `<name>Part2`
+ * is already taken.
  */
 export function repairDuplicateDeclarations(html: string): string {
-  return html.replace(/<script(?![^>]*\bsrc\b)([^>]*)>([\s\S]*?)<\/script>/gi, (whole, attrs, code) => {
-    const decls: { name: string; index: number }[] = [];
-    const re = /(?:^|[;{}])\s*(?:var|let|const)\s+([A-Za-z_$][\w$]*)/gm;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(code)) !== null) decls.push({ name: m[1], index: m.index });
-    const fnRe = /function\s+([A-Za-z_$][\w$]*)\s*\(/g;
-    while ((m = fnRe.exec(code)) !== null) decls.push({ name: m[1], index: m.index });
-    const seen = new Set<string>();
-    const renames: { name: string; at: number }[] = [];
-    for (const d of decls.sort((a, b) => a.index - b.index)) {
-      if (!seen.has(d.name)) seen.add(d.name);
-      else renames.push({ name: d.name, at: d.index });
+  const { dupes, scripts } = findLaterDuplicateNameSpans(html);
+  if (dupes.length === 0) return html;
+  // A rename target must not collide with a name the file already
+  // declares — collect every declared name first so `livesPart2`
+  // becomes `livesPart2_2` when `livesPart2` is taken.
+  const declared = new Set(declaredInPart1(html).names);
+  // Per-script code, edited latest-script-first so HTML offsets
+  // stay valid when names lengthen.
+  const codeByScript = scripts.map((s) => html.slice(s.codeStart, s.codeEnd));
+  // Dupes arrive latest-first (script, then offset).
+  for (const d of dupes) {
+    let newName = `${d.name}Part2`;
+    for (let k = 2; declared.has(newName); k++) newName = `${d.name}Part2_${k}`;
+    declared.add(newName);
+    // Rename from the duplicate's name to the end of its own script.
+    const own = codeByScript[d.scriptIndex]!;
+    codeByScript[d.scriptIndex] =
+      own.slice(0, d.nameStart) + renameIdentifierInRange(own.slice(d.nameStart), d.name, newName);
+    // And across the whole code of every LATER script in the same
+    // scope group — their uses bind to this declaration. Scripts in
+    // other groups (another module, or the classic group vs a
+    // module) are never touched.
+    for (let si = d.scriptIndex + 1; si < scripts.length; si++) {
+      if (scripts[si]!.group !== d.group) continue;
+      codeByScript[si] = renameIdentifierInRange(codeByScript[si]!, d.name, newName);
     }
-    if (renames.length === 0) return whole;
-    let out = code as string;
-    // Last to first, so earlier positions stay valid.
-    for (const r of renames.sort((a, b) => b.at - a.at)) {
-      const newName = `${r.name}Part2`;
-      const before = out.slice(0, r.at);
-      const after = out.slice(r.at);
-      out = before + after.replace(new RegExp(`\\b${r.name}\\b`, 'g'), newName);
-    }
-    return `<script${attrs}>${out}</script>`;
-  });
+  }
+  // Splice latest-first so earlier offsets stay valid.
+  let out = html;
+  for (let si = scripts.length - 1; si >= 0; si--) {
+    const s = scripts[si]!;
+    out = out.slice(0, s.codeStart) + codeByScript[si]! + out.slice(s.codeEnd);
+  }
+  return out;
 }
 
 /**
@@ -1210,12 +1383,22 @@ export async function trySplitGenerate(
     return { text: part2Text, tier: part2.tier, model: part2.model };
   };
   // Assemble + targeted repairs + BOTH validations (generic HTML and
-  // the game contract when one is threaded in). Returns the assembled
-  // file with every failure named, so the repair pass can quote them.
-  const assembleAndCheck = (
+  // the game contract when one is threaded in) + the runtime smoke
+  // check. Returns the assembled file with every failure named, so
+  // the repair pass can quote them.
+  //
+  // Round 14 (Dec 9, 2026, live failure — fresh chess): the smoke
+  // check used to run only in attemptBuild AFTER the split returned
+  // — so a file that passed static validation but threw at load
+  // (pieceMeshes.forEach is not a function: part 1 built pieceMeshes
+  // as an object, part 2 treated it as an array) never got the
+  // part-2 repair pass and burned a whole pipeline attempt instead.
+  // The smoke failure now joins the error set here, so the repair
+  // pass regenerates part 2 with the runtime error named.
+  const assembleAndCheck = async (
     part1Text: string,
     part2Text: string,
-  ): { assembled: string | null; errors: string[] } => {
+  ): Promise<{ assembled: string | null; errors: string[] }> => {
     const assembled0 = assembleSplitParts(part1Text, part2Text);
     if (!assembled0) return { assembled: null, errors: ['part 1 + part 2 could not be assembled into one file'] };
     let assembled = assembled0;
@@ -1223,6 +1406,10 @@ export async function trySplitGenerate(
     if (repaired.repaired.length > 0) assembled = repaired.html;
     const errors = [...validateAppHtml(assembled).errors];
     if (extraCheck) errors.push(...extraCheck(assembled).errors);
+    if (errors.length === 0) {
+      const smoke = await smokeCheckAppHtml(assembled);
+      if (!smoke.ok) errors.push(...smoke.errors);
+    }
     return { assembled, errors };
   };
   let repairUsed = false;
@@ -1278,7 +1465,7 @@ export async function trySplitGenerate(
         continue;
       }
       const part2Text = part2.text;
-      let { assembled, errors } = assembleAndCheck(part1Text, part2Text);
+      let { assembled, errors } = await assembleAndCheck(part1Text, part2Text);
       if (errors.length === 0 && assembled) {
         return { ok: true, html: assembled, tier: part2.tier ?? part1.tier, model: part2.model ?? part1.model };
       }
@@ -1292,7 +1479,7 @@ export async function trySplitGenerate(
         onProgress?.('split-repair', compact ? 2 : 1, `split failed validation (${errors.join('; ').slice(0, 100)}) — regenerating part 2 with the failures named`);
         try {
           const repair = await fetchPart2(prompts.part2(request, tail, declared, errors), compact);
-          const repaired = assembleAndCheck(part1Text, repair.text);
+          const repaired = await assembleAndCheck(part1Text, repair.text);
           if (repaired.errors.length === 0 && repaired.assembled) {
             return { ok: true, html: repaired.assembled, tier: repair.tier ?? part2.tier ?? part1.tier, model: repair.model ?? part2.model ?? part1.model };
           }

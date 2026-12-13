@@ -953,20 +953,18 @@ export function smokeCheckInlineScripts(html: string): SmokeCheckResult {
   const joined = runWithParams(parts.join('\n;\n'), names, values);
   if (joined.ok) return { ok: true, errors: [], mode: 'stub' };
   if (/has already been declared/.test(joined.error || '')) {
-    // Duplicate top-level `let` across two scripts: run each script
-    // in its own scope instead of failing the file for it.
-    for (let i = 0; i < scripts.length; i++) {
-      const s = scripts[i] as { code: string; isModule: boolean };
-      const one = s.isModule ? stripModuleSyntax(s.code) : { code: s.code, bindings: [] as string[] };
-      const n2: string[] = [];
-      for (const n of [...baseNames, ...one.bindings]) if (!n2.includes(n)) n2.push(n);
-      const v2 = n2.map((n) => (win[n] !== undefined ? win[n] : stubProxy()));
-      const r = runWithParams(one.code, n2, v2);
-      if (!r.ok) {
-        return { ok: false, errors: [`Runtime error on load in script ${i + 1}: ${r.error}`], mode: 'stub' };
-      }
-    }
-    return { ok: true, errors: [], mode: 'stub' };
+    // Round 14 (Dec 9, 2026, live failure — stored chess): the old
+    // code ran each script in its own scope here and returned ok —
+    // excusing the exact defect that kills the app in a real
+    // browser, where classic scripts share one global scope. A
+    // duplicate declaration is a load-time SyntaxError in the
+    // browser, so it fails the smoke check with the name attached
+    // (the repair pass renames the later declaration).
+    return {
+      ok: false,
+      errors: [`Runtime error on load: ${joined.error} — the same name is declared twice at the top level (across scripts, or twice in one script); the later declaration must be renamed or removed`],
+      mode: 'stub',
+    };
   }
   return { ok: false, errors: [`Runtime error on load: ${joined.error}`], mode: 'stub' };
 }

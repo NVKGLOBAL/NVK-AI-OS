@@ -78,32 +78,54 @@ interface Decl {
   start: number;
   /** Offset just past the declaration. */
   end: number;
+  /** Offsets of the declared NAME inside the script's code. */
+  nameStart: number;
+  nameEnd: number;
 }
 
-interface ClassicScript {
+interface InlineScript {
   /** Offsets of the script's code inside the full HTML. */
   codeStart: number;
   codeEnd: number;
   code: string;
+  /** Module scripts have their own scope; classic scripts share one global scope. */
+  isModule: boolean;
 }
 
 const SCRIPT_RE = /<script(?![^>]*\bsrc\b)([^>]*)>([\s\S]*?)<\/script>/gi;
 
-/** Inline classic scripts only: no src, not a module, not an import map. */
-function extractClassicScripts(html: string): ClassicScript[] {
-  const out: ClassicScript[] = [];
+/**
+ * Round 14 (Dec 9, 2026): every inline script except import maps and
+ * src scripts — classic AND module. The round-13 extractor skipped
+ * module scripts entirely, so a duplicate inside one module script
+ * was invisible to the repair. Scope is modelled where it is used:
+ * all classic scripts share one scope group, each module script is
+ * its own group (a `let move` in a module can never collide with a
+ * `let move` in a classic script, or in another module).
+ */
+function extractInlineScripts(html: string): InlineScript[] {
+  const out: InlineScript[] = [];
   SCRIPT_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = SCRIPT_RE.exec(html)) !== null) {
     const attrs = m[1] ?? '';
-    if (/type\s*=\s*["']module["']/i.test(attrs)) continue;
     if (/type\s*=\s*["']importmap["']/i.test(attrs)) continue;
     const openTag = `<script${attrs}>`;
     const codeStart = (m.index ?? 0) + openTag.length;
     const codeEnd = (m.index ?? 0) + m[0].length - '</script>'.length;
-    out.push({ codeStart, codeEnd, code: html.slice(codeStart, codeEnd) });
+    out.push({
+      codeStart,
+      codeEnd,
+      code: html.slice(codeStart, codeEnd),
+      isModule: /type\s*=\s*["']module["']/i.test(attrs),
+    });
   }
   return out;
+}
+
+/** Scope group a script belongs to: one shared group for all classic scripts, one group per module script. */
+function scopeGroupOf(script: InlineScript, scriptIndex: number): string {
+  return script.isModule ? `module:${scriptIndex}` : 'classic';
 }
 
 function checkSyntax(code: string): { ok: boolean; error?: string } {
@@ -597,7 +619,7 @@ function findTopLevelDeclarations(
               start = d.commaBefore;
               end = d.end;
             }
-            decls.push({ name: d.name, kind: kw, scriptIndex, start, end });
+            decls.push({ name: d.name, kind: kw, scriptIndex, start, end, nameStart: d.nameStart, nameEnd: d.nameStart + d.name.length });
           }
           i = parsed.stmtEnd!;
           handledKeyword = true;
@@ -613,6 +635,7 @@ function findTopLevelDeclarations(
   function parseFunctionDecl(s: string, kwStart: number, fnAt: number): Decl | null {
     let p = skipWs(s, fnAt + 'function'.length);
     if (s[p] === '*') p = skipWs(s, p + 1);
+    const nameStart = p;
     const id = matchIdentAt(s, p);
     if (!id) return null;
     p = skipWs(s, id.end);
@@ -623,11 +646,12 @@ function findTopLevelDeclarations(
     if (s[p] !== '{') return null;
     const closeBrace = matchBrace(s, p);
     if (closeBrace < 0) return null;
-    return { name: id.name, kind: 'function', scriptIndex, start: kwStart, end: closeBrace };
+    return { name: id.name, kind: 'function', scriptIndex, start: kwStart, end: closeBrace, nameStart, nameEnd: id.end };
   }
 
   function parseClassDecl(s: string, kwStart: number): Decl | null {
     let p = skipWs(s, kwStart + 'class'.length);
+    const nameStart = p;
     const id = matchIdentAt(s, p);
     if (!id) return null;
     // Find the class body `{` — the first brace at depth 0 past the
@@ -656,45 +680,189 @@ function findTopLevelDeclarations(
     if (bodyOpen < 0) return null;
     const closeBrace = matchBrace(s, bodyOpen);
     if (closeBrace < 0) return null;
-    return { name: id.name, kind: 'class', scriptIndex, start: kwStart, end: closeBrace };
+    return { name: id.name, kind: 'class', scriptIndex, start: kwStart, end: closeBrace, nameStart, nameEnd: id.end };
   }
 }
 
 const isLexical = (kind: DeclKind): boolean => kind === 'let' || kind === 'const' || kind === 'class';
 
 /**
- * Names whose top-level declarations actually collide: declared
- * twice or more with at least one lexical (let/const/class) side.
- * Pure var/function repeats are legal JavaScript and are not
- * returned. Returns [] when nothing collides or when the file
- * cannot be scanned.
+ * Round 14 (Dec 9, 2026): map every script's top-level declarations,
+ * grouped by scope. All classic scripts share one global lexical
+ * scope; each module script is its own scope. A script that cannot
+ * be scanned (unterminated string/template) or has an unparseable
+ * top-level statement (destructuring) is flagged, not fatal: names
+ * whose declarations all come from clean scripts are still mapped.
+ * Round 13 bailed the WHOLE file on one such statement anywhere —
+ * an unrelated `const {x} = y` in a game file blocked the repair of
+ * an unrelated duplicate `move`.
+ */
+interface ScriptDeclMap {
+  /** Per script, in document order. */
+  decls: Decl[];
+  /** True when this script could not be fully mapped. */
+  unmapped: boolean;
+  /** Why the script could not be mapped (when unmapped). */
+  unmappedReason?: 'destructuring' | 'unscannable';
+}
+
+function mapScriptDeclarations(scripts: InlineScript[]): ScriptDeclMap[] {
+  return scripts.map((script, si) => {
+    const blanked = blankCode(script.code);
+    if (blanked === null) return { decls: [], unmapped: true, unmappedReason: 'unscannable' };
+    const { decls, unparseable } = findTopLevelDeclarations(blanked, si);
+    return { decls, unmapped: unparseable, unmappedReason: unparseable ? 'destructuring' : undefined };
+  });
+}
+
+/**
+ * Strip module syntax the same way the builder's validator does, so
+ * `new Function` can syntax-check a module script (it rejects
+ * import/export). Local copy — appRepair must not import the whole
+ * builder.
+ */
+function stripModuleImports(code: string): string {
+  return code
+    .replace(/\bimport\s+[\s\S]*?from\s*['"][^'"]+['"];?/g, '')
+    .replace(/\bimport\s+['"][^'"]+['"];?/g, '')
+    .replace(/\bexport\s+(default\s+)?/g, '');
+}
+
+function checkScriptSyntax(code: string, isModule: boolean): { ok: boolean; error?: string } {
+  return checkSyntax(isModule ? stripModuleImports(code) : code);
+}
+
+/**
+ * Names whose top-level declarations actually collide within one
+ * scope group: declared twice or more with at least one lexical
+ * (let/const/class) side. Pure var/function repeats are legal
+ * JavaScript and are not returned. A `move` in a module script and
+ * a `move` in a classic script are different scopes and never
+ * collide. Returns [] when nothing collides or when the file cannot
+ * be scanned.
  */
 export function findDuplicateTopLevelDeclarations(html: string): string[] {
   if (typeof html !== 'string' || html.length === 0) return [];
-  const scripts = extractClassicScripts(html);
+  const scripts = extractInlineScripts(html);
   if (scripts.length === 0) return [];
-  const byName = new Map<string, Decl[]>();
+  const mapped = mapScriptDeclarations(scripts);
+  const byGroup = new Map<string, Map<string, Decl[]>>();
   for (let si = 0; si < scripts.length; si++) {
-    const blanked = blankCode(scripts[si]!.code);
-    if (blanked === null) return [];
-    const { decls, unparseable } = findTopLevelDeclarations(blanked, si);
-    if (unparseable) return [];
-    for (const d of decls) {
-      const list = byName.get(d.name) ?? [];
+    if (mapped[si]!.unmapped) continue;
+    const group = scopeGroupOf(scripts[si]!, si);
+    let names = byGroup.get(group);
+    if (!names) {
+      names = new Map();
+      byGroup.set(group, names);
+    }
+    for (const d of mapped[si]!.decls) {
+      const list = names.get(d.name) ?? [];
       list.push(d);
-      byName.set(d.name, list);
+      names.set(d.name, list);
     }
   }
   const dupes: string[] = [];
-  for (const [name, list] of byName) {
-    if (list.length < 2) continue;
-    if (list.some((d) => isLexical(d.kind))) dupes.push(name);
+  for (const names of byGroup.values()) {
+    for (const [name, list] of names) {
+      if (list.length < 2) continue;
+      if (list.some((d) => isLexical(d.kind))) dupes.push(name);
+    }
   }
   return dupes;
 }
 
-function combinedCheck(scripts: ClassicScript[]): { ok: boolean; error?: string } {
-  return checkSyntax(scripts.map((s) => s.code).join('\n;\n'));
+/**
+ * Later duplicate declarations with their NAME spans, for the
+ * build-path rename repair (services/appBuilder.ts). One entry per
+ * later duplicate (2nd, 3rd, …) within its scope group. A name is
+ * reported only when every declaration of it in the group comes
+ * from a fully-mapped script — an unmapped script might hide
+ * another declaration, and renaming blind there could bind uses to
+ * the wrong declaration. `scripts` carries the code spans the
+ * renamer needs (a rename runs from the duplicate's name to the
+ * end of its own script, and across the whole code of every LATER
+ * script in the same scope group — never into another group).
+ */
+export interface LaterDuplicateDecl {
+  name: string;
+  scriptIndex: number;
+  /** Offsets of the duplicate NAME inside its script's code. */
+  nameStart: number;
+  nameEnd: number;
+  /** Scope group: 'classic' (all classic scripts) or `module:<scriptIndex>`. */
+  group: string;
+}
+
+export interface DuplicateScopeInfo {
+  dupes: LaterDuplicateDecl[];
+  scripts: Array<{ codeStart: number; codeEnd: number; isModule: boolean; group: string }>;
+}
+
+export function findLaterDuplicateNameSpans(html: string): DuplicateScopeInfo {
+  const empty: DuplicateScopeInfo = { dupes: [], scripts: [] };
+  if (typeof html !== 'string' || html.length === 0) return empty;
+  const scripts = extractInlineScripts(html);
+  if (scripts.length === 0) return empty;
+  const mapped = mapScriptDeclarations(scripts);
+  const info: DuplicateScopeInfo = {
+    dupes: [],
+    scripts: scripts.map((s, si) => ({ codeStart: s.codeStart, codeEnd: s.codeEnd, isModule: s.isModule, group: scopeGroupOf(s, si) })),
+  };
+  const byGroup = new Map<string, Map<string, Decl[]>>();
+  // Names with a VISIBLE declaration in an unmapped script of their
+  // group. Only those names are skipped: an unmapped script might
+  // hide another declaration of one of them (the unparseable
+  // statement could declare it too), so renaming blind there could
+  // bind uses to the wrong declaration. A name with no visible
+  // declaration in any unmapped script of its group is repairable —
+  // the caller's validation + smoke check are the backstop for the
+  // residual risk of a wholly invisible declaration.
+  const namesInUnmapped = new Map<string, Set<string>>();
+  for (let si = 0; si < scripts.length; si++) {
+    const group = scopeGroupOf(scripts[si]!, si);
+    if (mapped[si]!.unmapped) {
+      let blocked = namesInUnmapped.get(group);
+      if (!blocked) {
+        blocked = new Set();
+        namesInUnmapped.set(group, blocked);
+      }
+      for (const d of mapped[si]!.decls) blocked.add(d.name);
+      continue;
+    }
+    let names = byGroup.get(group);
+    if (!names) {
+      names = new Map();
+      byGroup.set(group, names);
+    }
+    for (const d of mapped[si]!.decls) {
+      const list = names.get(d.name) ?? [];
+      list.push(d);
+      names.set(d.name, list);
+    }
+  }
+  for (const [group, names] of byGroup) {
+    const blocked = namesInUnmapped.get(group);
+    for (const [name, list] of names) {
+      if (blocked?.has(name)) continue;
+      if (list.length < 2) continue;
+      const first = list[0]!;
+      for (const d of list.slice(1)) {
+        if (!isLexical(first.kind) && !isLexical(d.kind)) continue;
+        info.dupes.push({ name, scriptIndex: d.scriptIndex, nameStart: d.nameStart, nameEnd: d.nameEnd, group });
+      }
+    }
+  }
+  // Latest-first (script, then offset), so the renamer's earlier
+  // offsets stay valid as names lengthen.
+  info.dupes.sort((a, b) => b.scriptIndex - a.scriptIndex || b.nameStart - a.nameStart);
+  return info;
+}
+
+/** Classic scripts joined as the browser evaluates them (one shared scope). */
+function combinedClassicCheck(scripts: InlineScript[]): { ok: boolean; error?: string } {
+  const classic = scripts.filter((s) => !s.isModule);
+  if (classic.length === 0) return { ok: true };
+  return checkSyntax(classic.map((s) => s.code).join('\n;\n'));
 }
 
 /**
@@ -704,57 +872,100 @@ function combinedCheck(scripts: ClassicScript[]): { ok: boolean; error?: string 
  * the stored artifact is never rewritten — the caller applies the
  * returned HTML to the preview copy only.
  */
+/**
+ * Repair a stored app's HTML in memory: remove later duplicate
+ * top-level declarations of the same identifier within its scope
+ * group, keeping the first. Classic scripts share one scope group;
+ * each module script is its own group. The input is never mutated;
+ * the stored artifact is never rewritten — the caller applies the
+ * returned HTML to the preview copy only.
+ *
+ * Round 14: an unparseable statement (e.g. destructuring) in one
+ * script no longer blocks the repair of unrelated duplicates in
+ * other scripts — only names touching that script are skipped, and
+ * the post-repair verification (per-script + classic-group parse)
+ * is the backstop: a repair that does not parse returns the
+ * original unchanged.
+ */
 export function repairStoredAppHtml(html: string): AppRepairResult {
   const unchanged = (reason: string): AppRepairResult => ({ html, report: { repaired: false, repairs: [], reason } });
   if (typeof html !== 'string' || html.trim().length === 0) return unchanged('empty content');
-  const scripts = extractClassicScripts(html);
-  if (scripts.length === 0) return unchanged('no inline classic scripts to repair');
+  const scripts = extractInlineScripts(html);
+  if (scripts.length === 0) return unchanged('no inline scripts to repair');
   // A script that does not parse at all is broken beyond a duplicate
   // repair — except when the parse error IS the duplicate, which is
   // exactly what this repair removes.
   let duplicateError = false;
   for (const s of scripts) {
-    const check = checkSyntax(s.code);
+    const check = checkScriptSyntax(s.code, s.isModule);
     if (!check.ok) {
       if ((check.error ?? '').includes('has already been declared')) duplicateError = true;
       else return unchanged(`script does not parse (${check.error}) — not a duplicate-declaration defect`);
     }
   }
-  const combined = combinedCheck(scripts);
+  const combined = combinedClassicCheck(scripts);
   if (combined.ok && !duplicateError) return unchanged('no duplicate top-level declaration found');
   if (!combined.ok && !(combined.error ?? '').includes('has already been declared')) {
     return unchanged(`stored app does not parse (${combined.error}) — not a duplicate-declaration defect`);
   }
 
-  // Map the duplicates, then drop every later declaration that
-  // collides with the kept first one.
-  const byName = new Map<string, Decl[]>();
+  // Map the duplicates per scope group, then drop every later
+  // declaration that collides with the kept first one. Unlike the
+  // rename repair, the removal needs NO per-name skip for unmapped
+  // scripts: its failure mode is always a parse error — if an
+  // unmapped statement secretly declared the same name, the file
+  // still throws after the removal, and the post-repair
+  // verification below rejects the repair and returns the original
+  // unchanged. The destructuring reason survives for the case where
+  // no visible pair exists at all.
+  const mapped = mapScriptDeclarations(scripts);
+  const byGroup = new Map<string, Map<string, Decl[]>>();
   for (let si = 0; si < scripts.length; si++) {
-    const blanked = blankCode(scripts[si]!.code);
-    if (blanked === null) return unchanged('inline script cannot be scanned safely (unterminated string, comment or template)');
-    const { decls, unparseable } = findTopLevelDeclarations(blanked, si);
-    if (unparseable) return unchanged('a top-level declaration uses destructuring — the repair cannot map it safely');
-    for (const d of decls) {
-      const list = byName.get(d.name) ?? [];
+    // Partial declarations from an unmapped script DO participate:
+    // the scanner keeps collecting after an unparseable statement,
+    // so a `let lives` next to a destructuring is still visible.
+    // The verification below is the backstop for anything the
+    // unparseable statement secretly declared.
+    const group = scopeGroupOf(scripts[si]!, si);
+    let names = byGroup.get(group);
+    if (!names) {
+      names = new Map();
+      byGroup.set(group, names);
+    }
+    for (const d of mapped[si]!.decls) {
+      const list = names.get(d.name) ?? [];
       list.push(d);
-      byName.set(d.name, list);
+      names.set(d.name, list);
     }
   }
   const toRemove = new Map<number, Decl[]>();
   const repairs: string[] = [];
-  for (const [name, list] of byName) {
-    if (list.length < 2) continue;
-    const first = list[0]!;
-    const colliding = list.slice(1).filter((d) => isLexical(first.kind) || isLexical(d.kind));
-    if (colliding.length === 0) continue;
-    for (const d of colliding) {
-      const arr = toRemove.get(d.scriptIndex) ?? [];
-      arr.push(d);
-      toRemove.set(d.scriptIndex, arr);
+  for (const [group, names] of byGroup) {
+    for (const [name, list] of names) {
+      if (list.length < 2) continue;
+      const first = list[0]!;
+      const colliding = list.slice(1).filter((d) => isLexical(first.kind) || isLexical(d.kind));
+      if (colliding.length === 0) continue;
+      for (const d of colliding) {
+        const arr = toRemove.get(d.scriptIndex) ?? [];
+        arr.push(d);
+        toRemove.set(d.scriptIndex, arr);
+      }
+      repairs.push(`repaired duplicate declaration of '${name}'`);
     }
-    repairs.push(`repaired duplicate declaration of '${name}'`);
   }
-  if (repairs.length === 0) return unchanged('no duplicate top-level declaration found');
+  if (repairs.length === 0) {
+    // Only blame the unmapped script when the file actually carries
+    // a duplicate the repair could not map — a clean file with an
+    // unrelated destructuring statement is simply "no duplicate".
+    const blockedByDestructuring =
+      (duplicateError || !combined.ok) &&
+      [...mapped.values()].some((m) => m.unmapped && m.unmappedReason === 'destructuring');
+    if (blockedByDestructuring) {
+      return unchanged('a top-level declaration uses destructuring — the repair cannot map it safely, so the duplicate was left unchanged');
+    }
+    return unchanged('no duplicate top-level declaration found');
+  }
   if (toRemove.size === 0) return unchanged('no duplicate top-level declaration found');
 
   // Splice latest-first per script, then splice each script back
@@ -774,12 +985,12 @@ export function repairStoredAppHtml(html: string): AppRepairResult {
   // Verify the repair with the same checks that caught the defect.
   // A repair that does not parse is worse than no repair: return
   // the original unchanged.
-  const repairedScripts = extractClassicScripts(out);
+  const repairedScripts = extractInlineScripts(out);
   for (const s of repairedScripts) {
-    const check = checkSyntax(s.code);
+    const check = checkScriptSyntax(s.code, s.isModule);
     if (!check.ok) return unchanged(`repair did not parse (${check.error}) — left unchanged`);
   }
-  const repairedCombined = combinedCheck(repairedScripts);
+  const repairedCombined = combinedClassicCheck(repairedScripts);
   if (!repairedCombined.ok) {
     return unchanged(`repair did not parse (${repairedCombined.error}) — left unchanged`);
   }

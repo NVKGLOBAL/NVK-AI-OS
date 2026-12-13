@@ -67,12 +67,41 @@ export class ArtifactRegistry {
     this.persist();
   }
 
+  /**
+   * Round 14 (Dec 9, 2026, live failure — stored chess): the load
+   * repair in loadPersisted() only runs when the registry is
+   * constructed. An artifact built in the SAME session is stored by
+   * createArtifact() unrepaired, and the preview renders it without
+   * a reload — so the round-11 chess kept crashing on duplicate
+   * 'move' all evening even though the load path was fixed. The
+   * repair now also runs on READ, like DocumentStore's read path:
+   * the in-memory copy the caller gets is repaired, the stored
+   * bytes are never rewritten. A repair here is reported the same
+   * way (getLastArtifactRepair() + window event).
+   */
+  private maybeRepairArtifact(artifact: Artifact): Artifact {
+    if (typeof artifact.content !== 'string' || !artifact.content.includes('<script')) return artifact;
+    const repaired = repairStoredAppHtml(artifact.content);
+    if (!repaired.report.repaired) return artifact;
+    const notice: ArtifactRepairNotice = { artifactId: artifact.id, title: artifact.title, repairs: repaired.report.repairs };
+    lastArtifactRepair = notice;
+    try {
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+        window.dispatchEvent(new CustomEvent(ARTIFACT_REPAIRED_EVENT, { detail: notice }));
+      }
+    } catch {
+      /* non-DOM environment — getLastArtifactRepair() is the channel */
+    }
+    return { ...artifact, content: repaired.html };
+  }
+
   getArtifact(id: string): Artifact | undefined {
-    return this.artifacts.get(id);
+    const found = this.artifacts.get(id);
+    return found ? this.maybeRepairArtifact(found) : undefined;
   }
 
   getAllArtifacts(): Artifact[] {
-    return Array.from(this.artifacts.values());
+    return Array.from(this.artifacts.values()).map((a) => this.maybeRepairArtifact(a));
   }
 
   /**
@@ -122,7 +151,9 @@ export class ArtifactRegistry {
   private persist(): void {
     if (!storageAvailable()) return;
     try {
-      const sorted = this.getAllArtifacts().sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+      // Raw map values, not getAllArtifacts(): the read path repairs
+      // copies, but the stored bytes are never rewritten by a repair.
+      const sorted = Array.from(this.artifacts.values()).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
       const kept: Artifact[] = [];
       let bytes = 0;
       for (const a of sorted) {

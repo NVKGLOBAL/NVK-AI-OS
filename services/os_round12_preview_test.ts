@@ -296,8 +296,8 @@ console.log('FAIL 3 — generation-path wiring (mock gateway):');
   check('appBuilder imports the smoke check from appPreview',
     src.includes(`import { smokeCheckAppHtml } from './appPreview';`));
   const calls = (src.match(/smokeCheckAppHtml\(/g) || []).length;
-  check('appBuilder invokes the smoke check at the success gates (game split + pre-repair + final gate)',
-    calls === 3, `found ${calls} call(s)`);
+  check('appBuilder invokes the smoke check at the success gates (game split-assemble + split-final + pre-repair + final gate)',
+    calls === 4, `found ${calls} call(s)`);
 }
 {
   const calls: string[] = [];
