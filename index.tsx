@@ -2,6 +2,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { App } from './App';
+import { NvkClock } from './components/NvkClock';
 import { LocalLLMProvider } from './context/LocalLLMContext'; 
 import { EchoProvider } from './context/EchoContext'; 
 import { AppErrorBoundary } from './components/AppErrorBoundary'; 
@@ -35,6 +36,7 @@ root.render(
         <LocalLLMProvider>
           <EchoProvider>
             <App />
+            <NvkClock />
           </EchoProvider>
         </LocalLLMProvider>
     </AppErrorBoundary>
