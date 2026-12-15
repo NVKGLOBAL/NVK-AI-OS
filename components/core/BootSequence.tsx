@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { version as PACKAGE_VERSION } from '../../package.json';
 
 interface BootSequenceProps {
   onComplete: () => void;
@@ -95,7 +94,7 @@ const BOOT_STEPS: (() => Promise<StepResult> | StepResult)[] = [
 ];
 
 export const BootSequence: React.FC<BootSequenceProps> = ({ onComplete }) => {
-  const [lines, setLines] = useState<StepResult[]>([]);
+  const [_lines, setLines] = useState<StepResult[]>([]);
   const [progress, setProgress] = useState(0);
   const [isReady, setIsReady] = useState(false);
   const cancelled = useRef(false);
@@ -121,87 +120,23 @@ export const BootSequence: React.FC<BootSequenceProps> = ({ onComplete }) => {
   }, []);
 
   return (
-    <div className="fixed inset-0 bg-black z-[9999] flex flex-col items-center justify-center text-cyan-500 font-mono overflow-hidden cursor-default select-none">
-      <div className="w-full max-w-2xl p-8 relative">
-        {/* Background Grid Effect */}
-        <div className="absolute inset-0 bg-[linear-gradient(rgba(16,185,129,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(16,185,129,0.03)_1px,transparent_1px)] bg-[size:20px_20px] pointer-events-none" />
-
-        {/* Logo Area */}
-        <div className="flex flex-col items-center mb-6">
-          <div className="text-6xl font-bold tracking-tighter text-transparent bg-clip-text bg-gradient-to-b from-cyan-300 to-cyan-700 mb-2 font-['Orbitron']">
-            NVK OS
-          </div>
-          <div className="text-xs tracking-[0.5em] text-cyan-600 uppercase">Angelic Business Operations</div>
+    <div className="fixed inset-0 h-[100dvh] bg-black z-[9999] flex items-center justify-center text-cyan-300 font-mono overflow-y-auto cursor-default select-none" style={{padding:'max(12vh, env(safe-area-inset-top)) max(14vw, env(safe-area-inset-right)) max(12vh, env(safe-area-inset-bottom)) max(14vw, env(safe-area-inset-left))'}}>
+      <div className="w-full max-w-sm flex flex-col items-center text-center gap-5 my-auto">
+        <div className="text-5xl sm:text-6xl font-bold tracking-tight text-white font-['Orbitron']">NVK OS</div>
+        <p className="text-sm text-cyan-200">AI you own.</p>
+        <button
+          type="button"
+          autoFocus
+          onClick={onComplete}
+          className="w-full min-h-[72px] px-8 py-4 rounded-full bg-emerald-400 text-black text-2xl font-extrabold tracking-widest uppercase shadow-[0_0_30px_rgba(52,211,153,0.55)] active:scale-95 touch-manipulation cursor-pointer"
+          aria-label="Enter NVK OS"
+        >
+          Enter
+        </button>
+        <div className="w-full h-1 bg-cyan-900/40 rounded-full overflow-hidden" aria-hidden="true">
+          <div className="h-full bg-cyan-400 transition-[width] duration-300" style={{ width: `${progress}%` }} />
         </div>
-
-        {/* F4: the first screen explains what NVK is */}
-        <div className="mb-6 text-center">
-          <p className="text-sm md:text-base text-cyan-200 leading-relaxed">
-            This is <span className="font-bold text-cyan-300">NVK</span> — your agent, inside the orb.
-            It runs in your browser, shows its work in 3D, and records what it does.
-          </p>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-4 text-left">
-            <div className="border border-cyan-500/30 rounded-lg p-3">
-              <div className="text-[11px] font-bold text-cyan-300 uppercase tracking-wider">Instant answers</div>
-              <div className="text-[11px] text-slate-400 mt-1 leading-relaxed">The Free Cloud Gateway answers instantly — no download, no account. A local model is optional.</div>
-            </div>
-            <div className="border border-cyan-500/30 rounded-lg p-3">
-              <div className="text-[11px] font-bold text-cyan-300 uppercase tracking-wider">Evidence ledger</div>
-              <div className="text-[11px] text-slate-400 mt-1 leading-relaxed">Every action is recorded with a hash you can verify — never auto-approved.</div>
-            </div>
-            <div className="border border-cyan-500/30 rounded-lg p-3">
-              <div className="text-[11px] font-bold text-cyan-300 uppercase tracking-wider">Panels &amp; clusters</div>
-              <div className="text-[11px] text-slate-400 mt-1 leading-relaxed">Your tools live as nodes around the orb. Click one to open it.</div>
-            </div>
-          </div>
-        </div>
-
-        {/* Terminal Log — real check results */}
-        <div className="h-32 overflow-hidden mb-6 border-l-2 border-cyan-900/50 pl-4 relative">
-          <div className="absolute top-0 left-0 w-full h-8 bg-gradient-to-b from-black to-transparent z-10"></div>
-          <div className="flex flex-col justify-end h-full">
-            {lines.map((line, i) => (
-              <div key={i} className="text-sm md:text-base mb-1 opacity-80">
-                <span className={line.ok ? 'text-emerald-400 mr-2' : 'text-amber-400 mr-2'}>[{line.ok ? 'OK' : '!!'}]</span>
-                <span className="text-cyan-500">{line.label}: </span>
-                <span className={i === lines.length - 1 ? 'text-cyan-300 font-bold' : 'text-cyan-500'}>{line.detail}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Progress Bar — derived from completed checks, not a timer */}
-        <div className="w-full h-1 bg-cyan-900/30 rounded-full mb-6 overflow-hidden">
-          <div
-            className="h-full bg-cyan-500 shadow-[0_0_10px_rgba(6,182,212,0.8)] transition-[width,height,max-width,max-height] duration-300 ease-out"
-            style={{ width: `${progress}%` }}
-          />
-        </div>
-
-        {/* Interaction Buttons */}
-        <div className="h-16 flex items-center justify-center gap-4">
-          {isReady ? (
-            <button
-              onClick={onComplete}
-              className="px-8 py-3 bg-cyan-900/20 border border-cyan-500/50 text-cyan-300 hover:bg-cyan-500 hover:text-black hover:border-cyan-400 transition-[color,background-color,border-color,text-decoration-color,fill,stroke,width,height,max-width,max-height] duration-200 font-['Cinzel'] tracking-widest uppercase text-lg shadow-[0_0_15px_rgba(6,182,212,0.2)] group"
-            >
-              <span className="group-hover:animate-pulse">Launch Workspace</span>
-            </button>
-          ) : (
-            <span className="text-xs text-cyan-700 animate-pulse">SYSTEM BOOTING...</span>
-          )}
-          <button
-            onClick={onComplete}
-            className="px-5 py-3 bg-transparent border border-slate-700 text-slate-400 hover:text-slate-200 hover:border-slate-500 transition-colors duration-200 tracking-widest uppercase text-sm"
-          >
-            Skip
-          </button>
-        </div>
-
-        {/* Footer Metadata — F8: one version source */}
-        <div className="absolute bottom-2 left-0 w-full text-center text-[10px] text-cyan-900">
-          NVK OS | ETHICAL &amp; TRANSPARENT | v{PACKAGE_VERSION}
-        </div>
+        <div className="text-[11px] text-cyan-600" aria-live="polite">{isReady ? 'Ready' : 'Starting…'}</div>
       </div>
     </div>
   );

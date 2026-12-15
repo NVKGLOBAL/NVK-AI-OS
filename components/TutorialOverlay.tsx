@@ -26,13 +26,13 @@ const TUTORIAL_STEPS: TutorialStep[] = [
   },
   {
     title: "2. Panels live around NVK",
-    content: "Panels live around NVK — Media Studio makes images and video, Files keeps your work on your device, and every action shows its approval tier before it runs. Click a node to open one — the Dock at the bottom opens any panel too.",
+    content: "Tap a node or the Dock.",
     target: ".dock-container",
     icon: "ri-menu-line"
   },
   {
     title: "3. Ask NVK anything — right now",
-    content: "No download needed to start: the Free Cloud Gateway answers instantly. Tap the composer and ask. Load a local model later from NVK Logic Core in the Dock if you want on-device thinking.",
+    content: "Tap below and ask.",
     target: ".dock-container",
     icon: "ri-brain-line"
   }
@@ -227,7 +227,7 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({ isVisible: for
             key={currentStep}
             initial={{ scale: 0.95, opacity: 0, y: isNearBottom ? -20 : 20 }}
             animate={{ scale: 1, opacity: 1, y: 0 }}
-            className="bg-slate-900/95 backdrop-blur-xl border border-cyan-500/40 rounded-2xl p-6 max-w-md w-full shadow-[0_0_60px_rgba(0,255,255,0.25)] relative overflow-hidden pointer-events-auto"
+            className="bg-slate-900/95 backdrop-blur-xl border border-cyan-500/40 rounded-2xl p-5 max-w-md w-full max-h-[86dvh] overflow-y-auto shadow-[0_0_60px_rgba(0,255,255,0.25)] relative overflow-hidden pointer-events-auto"
           >
             {/* Decorative Corner Lines */}
             <div className="absolute top-0 left-0 w-3 h-3 border-t-2 border-l-2 border-cyan-400"></div>
@@ -269,7 +269,7 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({ isVisible: for
                   )}
                   <button 
                     onClick={handleNext}
-                    className="px-5 min-h-[44px] bg-cyan-950/80 hover:bg-cyan-900 border border-cyan-500/50 text-cyan-300 font-mono text-[10px] uppercase tracking-widest font-extrabold rounded-lg shadow-[0_0_15px_rgba(0,255,255,0.15)] transition-colors flex items-center gap-1.5"
+                    className="px-6 min-h-[56px] bg-cyan-950/80 hover:bg-cyan-900 border border-cyan-500/50 text-cyan-300 font-mono text-[10px] uppercase tracking-widest font-extrabold rounded-lg shadow-[0_0_15px_rgba(0,255,255,0.15)] transition-colors flex items-center gap-1.5"
                   >
                     <span>{currentStep === TUTORIAL_STEPS.length - 1 ? "Ask NVK" : "Next"}</span>
                     <i className="ri-arrow-right-line text-[11px]"></i>

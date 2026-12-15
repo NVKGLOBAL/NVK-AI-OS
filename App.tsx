@@ -1112,7 +1112,8 @@ export const App: React.FC = () => {
       localStorage.setItem('nvk_boot_seen', '1');
     } catch {}
     setSystemBooted(true);
-    if (firstLoad) setShowTutorial(true);
+    // No auto tour: it blocked phone/watch. Help menu can replay it.
+    void firstLoad;
   }, []);
 
   useEffect(() => {
